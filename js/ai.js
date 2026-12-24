@@ -1,7 +1,7 @@
 // The computer opponent: iterative-deepening alpha-beta over the rules engine.
 
 import {
-  Position, WHITE, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING,
+  Position, WHITE, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, SUPERNOVA,
   moveFrom, moveTo, movePromo, moveKind, EN_PASSANT,
 } from './chess.js';
 
@@ -12,7 +12,7 @@ export const LEVELS = {
 };
 
 const MATE = 100000;
-const VALUE = [0, 100, 320, 330, 500, 900, 0];
+const VALUE = [0, 100, 320, 330, 500, 900, 0, 1500];
 
 // Square bonuses in centipawns from White's side, row 8 first.
 const TABLES = {
@@ -47,6 +47,7 @@ const TABLES = {
     -10, 0, 5, 0, 0, 0, 0, -10, -20, -10, -10, -5, -5, -10, -10, -20,
   ],
 };
+TABLES[SUPERNOVA] = TABLES[QUEEN];
 const KING_EARLY = [
   -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30,
   -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30,
@@ -60,29 +61,42 @@ const KING_LATE = [
   -30, -30, 0, 0, 0, 0, -30, -30, -50, -30, -30, -30, -30, -30, -30, -50,
 ];
 
+/** The tables by square for a board of that many files. On the wide one the outer files count as the edge. */
+function layTables(files) {
+  const column = (file) => (files === 8 ? file : Math.min(7, Math.max(0, file - 1)));
+  const lay = (cells) => {
+    const out = new Int16Array(128);
+    for (let rank = 0; rank < 8; rank += 1) {
+      for (let file = 0; file < files; file += 1) out[rank * 16 + file] = cells[(7 - rank) * 8 + column(file)];
+    }
+    return out;
+  };
+  const pieces = [];
+  for (const type of Object.keys(TABLES)) pieces[type] = lay(TABLES[type]);
+  return { pieces, early: lay(KING_EARLY), late: lay(KING_LATE) };
+}
+const LAID = { 8: layTables(8), 10: layTables(10) };
+const TURN_ROUND = 0x70; // flips the rank, for Black
+
 /** Score in centipawns for the side to move. */
 export function evaluate(pos) {
-  const b = pos.board;
+  const { board: b, squares, files } = pos;
+  const { pieces, early: kingEarly, late: kingLate } = LAID[files];
   const score = [0, 0];
   let heavy = 0; // non-pawn material, to blend the king tables
-  for (let sq = 0; sq < 120; sq += 1) {
-    if (sq & 0x88) {
-      sq += 7;
-      continue;
-    }
+  for (let i = 0; i < squares.length; i += 1) {
+    const sq = squares[i];
     const p = b[sq];
     const type = p & 7;
     if (!p || type === KING) continue;
     const color = p >> 3;
-    const row = color === WHITE ? 7 - (sq >> 4) : sq >> 4;
-    score[color] += VALUE[type] + TABLES[type][row * 8 + (sq & 7)];
+    score[color] += VALUE[type] + pieces[type][color === WHITE ? sq : sq ^ TURN_ROUND];
     if (type !== PAWN) heavy += VALUE[type];
   }
   const early = Math.min(1, heavy / 6200);
   for (const color of [0, 1]) {
-    const sq = pos.kings[color];
-    const i = (color === WHITE ? 7 - (sq >> 4) : sq >> 4) * 8 + (sq & 7);
-    score[color] += KING_EARLY[i] * early + KING_LATE[i] * (1 - early);
+    const sq = color === WHITE ? pos.kings[color] : pos.kings[color] ^ TURN_ROUND;
+    score[color] += kingEarly[sq] * early + kingLate[sq] * (1 - early);
   }
   // With few pieces left, the stronger side drives the other king to the edge.
   if (heavy < 1500) {
@@ -90,9 +104,10 @@ export function evaluate(pos) {
     if (Math.abs(lead) > 300) {
       const strong = lead > 0 ? 0 : 1;
       const [k, w] = [pos.kings[strong], pos.kings[strong ^ 1]];
-      const edge = Math.max(3 - (w & 7), (w & 7) - 4) + Math.max(3 - (w >> 4), (w >> 4) - 4);
-      const gap = Math.abs((k & 7) - (w & 7)) + Math.abs((k >> 4) - (w >> 4));
-      score[strong] += edge * 10 + (14 - gap) * 4;
+      const middle = files / 2;
+      const edge = Math.max(middle - 1 - (w & 15), (w & 15) - middle) + Math.max(3 - (w >> 4), (w >> 4) - 4);
+      const gap = Math.abs((k & 15) - (w & 15)) + Math.abs((k >> 4) - (w >> 4));
+      score[strong] += edge * 10 + (files + 6 - gap) * 4;
     }
   }
   return Math.round(score[pos.turn] - score[pos.turn ^ 1]);
@@ -140,7 +155,10 @@ class Search {
       const victim = moveKind(m) === EN_PASSANT ? PAWN : b[moveTo(m)] & 7;
       const piece = b[moveFrom(m)];
       let s = movePromo(m) ? VALUE[movePromo(m)] + 1e6 : 0;
-      if (victim) s += 1e6 + VALUE[victim] * 10 - VALUE[piece & 7] / 10;
+      if (victim) {
+        s += 1e6 + VALUE[victim] * 10 - VALUE[piece & 7] / 10;
+        for (const sq of this.pos.blast(m)) s += VALUE[b[sq] & 7] * 10;
+      }
       else if (killers.includes(m)) s += 9e5;
       else s += this.history[piece * 128 + moveTo(m)];
       return s;

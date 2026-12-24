@@ -3,19 +3,23 @@
 // Every question about the rules goes to the Game object in chess.js.
 
 import {
-  Game, Position, START_FEN, WHITE, BLACK, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING,
+  Game, Position, START_FEN, STARTS, WHITE, BLACK,
+  PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, SUPERNOVA,
   squareName, squareIndex, moveFrom, moveTo, movePromo, reasonText,
 } from './chess.js';
 import { pieceSvg } from './pieces.js';
 import { RULES } from './rules.js';
 import { playSound, setSound, soundOn, wakeSound } from './sound.js';
 import { Net, cleanName, createIdentity } from './net.js';
-import { Challenges, conclude, merge, moveCode, newOnline, offerStands, parseMove, snapshot } from './online.js';
+import {
+  Challenges, conclude, merge, moveCode, newOnline, offerStands, parseMove, snapshot, speedOf,
+} from './online.js';
 
 const $ = (id) => document.getElementById(id);
 const SIDE = ['White', 'Black'];
-const PIECE_NAME = { [PAWN]: 'pawn', [KNIGHT]: 'knight', [BISHOP]: 'bishop', [ROOK]: 'rook', [QUEEN]: 'queen', [KING]: 'king' };
-const PIECE_VALUE = { [PAWN]: 1, [KNIGHT]: 3, [BISHOP]: 3, [ROOK]: 5, [QUEEN]: 9, [KING]: 0 };
+const PIECE_NAME = { [PAWN]: 'pawn', [KNIGHT]: 'knight', [BISHOP]: 'bishop', [ROOK]: 'rook', [QUEEN]: 'queen', [KING]: 'king', [SUPERNOVA]: 'supernova' };
+const PIECE_VALUE = { [PAWN]: 1, [KNIGHT]: 3, [BISHOP]: 3, [ROOK]: 5, [QUEEN]: 9, [KING]: 0, [SUPERNOVA]: 15 };
+const GALACTIC_TEXT = 'Two more files. Each side gets two Supernovas: they move like a queen and a knight, and when one captures, every enemy piece next to that square is destroyed too, except the king.';
 const STORE = 'chess.game.v1';
 const NAME_STORE = 'chess.name';
 // Kept per tab, so that a reload continues the game and a second tab is a second player.
@@ -73,15 +77,31 @@ const onlineActive = () => Boolean(table.online && !table.game.result);
 // ---- Board ---------------------------------------------------------------
 
 const squares = new Map();
+const boardFiles = () => table.game.pos.files;
 
+/** Where a square is on the screen, counted from the top left. */
+function placeOf(name) {
+  const sq = squareIndex(name);
+  const [file, rank] = [sq & 15, sq >> 4];
+  return flipped ? { col: boardFiles() - 1 - file, row: rank } : { col: file, row: 7 - rank };
+}
+
+/** Lays out the squares, and gives the page the look of the mode that is being played. */
 function layBoard() {
+  const { variant, pos: { files } } = table.game;
   const board = $('board');
+  document.documentElement.dataset.variant = variant;
+  $('mode-title').textContent = variant === 'galactic' ? 'Galactic' : 'Chess';
+  document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
+  $('effects').replaceChildren();
   board.replaceChildren();
+  for (const name of squares.keys()) if ((squareIndex(name) & 15) >= files) squares.delete(name);
+  if (!squares.has(focusSquare)) focusSquare = 'e2';
   for (let row = 0; row < 8; row += 1) {
-    for (let col = 0; col < 8; col += 1) {
-      const file = flipped ? 7 - col : col;
+    for (let col = 0; col < files; col += 1) {
+      const file = flipped ? files - 1 - col : col;
       const rank = flipped ? row : 7 - row;
-      const name = 'abcdefgh'[file] + (rank + 1);
+      const name = squareName(rank * 16 + file);
       const sq = squares.get(name) ?? el('button', { type: 'button' });
       sq.dataset.sq = name;
       sq.replaceChildren();
@@ -114,7 +134,7 @@ function drawBoard() {
   const checked = pos.inCheck() ? squareName(pos.kings[pos.turn]) : null;
 
   for (const [name, sq] of squares) {
-    const code = pos.board[(name.charCodeAt(1) - 49) * 16 + name.charCodeAt(0) - 97];
+    const code = pos.board[squareIndex(name)];
     if (sq.shown !== code) {
       sq.querySelector('.piece')?.remove();
       if (code) sq.insertAdjacentHTML('beforeend', pieceSvg(code & 7, code >> 3));
@@ -162,9 +182,49 @@ function slideMove(mv, { backwards = false, skipMain = false } = {}) {
   if (!skipMain) go(mv.from, mv.to);
   if (mv.castle) {
     const row = mv.from[1];
-    if (mv.castle === 'king') go(`h${row}`, `f${row}`);
-    else go(`a${row}`, `d${row}`);
+    const [from, to] = boardFiles() === 10
+      ? { king: ['i', 'g'], queen: ['b', 'e'] }[mv.castle]
+      : { king: ['h', 'f'], queen: ['a', 'd'] }[mv.castle];
+    go(from + row, to + row);
   }
+  if (!backwards) showBlast(mv);
+}
+
+/** A Supernova's blast: the destroyed pieces fly apart and a flash runs over them. */
+function showBlast(mv) {
+  if (!mv.blasted.length || calmMotion.matches) return;
+  const centre = placeOf(mv.to);
+  const width = 100 / boardFiles();
+  const add = (className, { col, row }, cells) => {
+    const node = el('div', { className });
+    Object.assign(node.style, {
+      left: `${(col - (cells - 1) / 2) * width}%`,
+      top: `${(row - (cells - 1) / 2) * 12.5}%`,
+      width: `${cells * width}%`,
+      height: `${cells * 12.5}%`,
+    });
+    $('effects').append(node);
+    return node;
+  };
+  const run = (node, frames, options) => {
+    node.animate(frames, { fill: 'both', ...options }).onfinish = () => node.remove();
+  };
+  for (const { square, type } of mv.blasted) {
+    const place = placeOf(square);
+    const node = add('debris', place, 1);
+    node.innerHTML = pieceSvg(type, mv.color ^ 1);
+    const [dx, dy] = [place.col - centre.col, place.row - centre.row];
+    run(node, [
+      { opacity: 1, transform: 'none' },
+      { opacity: 0.9, offset: 0.5 },
+      { opacity: 0, transform: `translate(${dx * 85}%, ${dy * 85}%) rotate(${(dx || dy) * 70}deg) scale(0.35)` },
+    ], { delay: 150, duration: 560, easing: 'cubic-bezier(.2,.5,.6,1)' });
+  }
+  run(add('flash', centre, 3.6), [
+    { opacity: 0, transform: 'scale(0.1)' },
+    { opacity: 1, transform: 'scale(0.55)', offset: 0.25 },
+    { opacity: 0, transform: 'scale(1)' },
+  ], { delay: 130, duration: 560, easing: 'ease-out' });
 }
 
 // ---- Everything around the board -----------------------------------------
@@ -173,7 +233,9 @@ function drawPlayers() {
   const { game, settings } = table;
   const plies = viewing ?? game.history.length;
   const taken = [[], []];
-  for (const mv of game.history.slice(0, plies)) if (mv.captured) taken[mv.color].push(mv.captured);
+  for (const mv of game.history.slice(0, plies)) {
+    if (mv.captured) taken[mv.color].push(mv.captured, ...mv.blasted.map((b) => b.type));
+  }
   const worth = [0, 0];
   for (const p of positionShown().pieces()) worth[p.color] += PIECE_VALUE[p.type];
 
@@ -315,7 +377,7 @@ function drawPrompts() {
       const here = net?.players.get(online.peer.id);
       row(here ? '' : `${online.peer.name} has left.`,
         ...(here ? [button('Rematch', rematch)] : []), button('Close game', leaveOnline, Boolean(here)));
-    } else row('', button('Play again', () => start(START_FEN, settings)));
+    } else row('', button('Play again', () => start(STARTS[game.variant], settings)));
   }
   $('prompts').replaceChildren(...rows);
 }
@@ -440,7 +502,8 @@ function play(request, dropped = false) {
 function moved(mv, dropped = false) {
   const { game, settings } = table;
   const theirs = settings.mode !== 'two' && mv.color !== settings.human;
-  table.note = '';
+  const lost = mv.blasted.length;
+  table.note = lost ? `Blast: ${lost} more ${lost === 1 ? 'piece' : 'pieces'} destroyed.` : '';
   table.flagAt = null;
   viewing = null;
   // A piece already picked up for a premove stays in hand, unless it has just been taken.
@@ -448,7 +511,7 @@ function moved(mv, dropped = false) {
   if (!theirs || game.result) premove = null;
   render();
   slideMove(mv, { skipMain: dropped });
-  playSound(mv.captured ? 'capture' : 'move');
+  playSound(lost ? 'blast' : mv.captured ? 'capture' : 'move');
   save();
   if (game.result) {
     setTimeout(() => playSound('end'), 280);
@@ -462,7 +525,7 @@ function playPremove() {
   const { from, to } = premove;
   premove = null;
   const options = table.game.legalMoves(from).filter((m) => m.to === to);
-  if (options.length) play({ from, to, promotion: options[0].promotion ? QUEEN : 0 });
+  if (options.length) play({ from, to, promotion: options[0].promotion }); // the best piece comes first
   else render();
   return options.length > 0;
 }
@@ -680,12 +743,15 @@ function openPromotion(from, to) {
   promoting = { from, to };
   const color = table.game.turn;
   const box = $('promotion');
-  const col = flipped ? 7 - (to.charCodeAt(0) - 97) : to.charCodeAt(0) - 97;
-  const atTop = (to[1] === '8') !== flipped;
-  box.style.left = `${col * 12.5}%`;
+  const { col, row } = placeOf(to);
+  const atTop = row === 0;
+  box.style.left = `${(col * 100) / boardFiles()}%`;
   box.style.top = atTop ? '0' : 'auto';
   box.style.bottom = atTop ? 'auto' : '0';
-  const order = atTop ? [QUEEN, KNIGHT, ROOK, BISHOP] : [BISHOP, ROOK, KNIGHT, QUEEN];
+  const order = [QUEEN, KNIGHT, ROOK, BISHOP];
+  if (table.game.variant === 'galactic') order.unshift(SUPERNOVA);
+  const [best] = order;
+  if (!atTop) order.reverse();
   box.replaceChildren(...order.map((type) => {
     const button = el('button', { type: 'button', ariaLabel: PIECE_NAME[type], title: PIECE_NAME[type] });
     button.innerHTML = pieceSvg(type, color);
@@ -697,7 +763,7 @@ function openPromotion(from, to) {
     return button;
   }));
   box.hidden = false;
-  box.querySelector('[aria-label=queen]').focus({ focusVisible: false });
+  box.querySelector(`[aria-label=${PIECE_NAME[best]}]`).focus({ focusVisible: false });
 }
 
 function closePromotion() {
@@ -800,9 +866,9 @@ board.addEventListener('keydown', (event) => {
   const turn = flipped ? -1 : 1;
   const file = focusSquare.charCodeAt(0) - 97 + step[0] * turn;
   const rank = Number(focusSquare[1]) - 1 + step[1] * turn;
-  if (file < 0 || file > 7 || rank < 0 || rank > 7) return;
+  if (file < 0 || file >= boardFiles() || rank < 0 || rank > 7) return;
   squares.get(focusSquare).tabIndex = -1;
-  focusSquare = 'abcdefgh'[file] + (rank + 1);
+  focusSquare = squareName(rank * 16 + file);
   squares.get(focusSquare).tabIndex = 0;
   squares.get(focusSquare).focus();
 });
@@ -890,6 +956,7 @@ for (const button of document.querySelectorAll('[data-close]')) {
 
 const form = $('new-form');
 const showAiFields = () => { $('ai-fields').hidden = form.elements.mode.value !== 'ai'; };
+for (const node of document.querySelectorAll('.galactic-text')) node.textContent = GALACTIC_TEXT;
 form.addEventListener('change', showAiFields);
 $('open-new').onclick = () => {
   form.elements.fen.value = '';
@@ -900,7 +967,7 @@ $('open-new').onclick = () => {
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   const data = new FormData(form);
-  const fen = data.get('fen').trim() || START_FEN;
+  const fen = data.get('fen').trim() || STARTS[data.get('variant')];
   try {
     new Position(fen);
   } catch (error) {
@@ -1109,7 +1176,7 @@ function declineOnlineDraw() {
   save();
 }
 
-function startOnline({ gid, peer, clock, me }) {
+function startOnline({ gid, peer, variant, clock, me }) {
   if (practice) {
     practice = null;
     table = parked.table;
@@ -1120,7 +1187,7 @@ function startOnline({ gid, peer, clock, me }) {
   unpick();
   premove = null;
   viewing = null;
-  table = newTable(START_FEN, {
+  table = newTable(STARTS[variant], {
     ...DEFAULTS, mode: 'online', human: me, clock: clock && { base: clock[0], inc: clock[1] },
   });
   table.online = newOnline({ gid, peer: { id: peer.id, name: peer.name }, me });
@@ -1135,10 +1202,11 @@ function startOnline({ gid, peer, clock, me }) {
 }
 
 function rematch() {
-  const { online, settings } = table;
-  const { clock } = settings;
+  const { game, online, settings: { clock } } = table;
   $('challenge-dialog').dataset.id = online.peer.id;
-  challenges.challenge(online.peer, { clock: clock && [clock.base, clock.inc], me: online.me ^ 1 });
+  challenges.challenge(online.peer, {
+    variant: game.variant, clock: clock && [clock.base, clock.inc], me: online.me ^ 1,
+  });
 }
 
 function forgetOnline() {
@@ -1166,7 +1234,8 @@ function saveOnline() {
   const { game, settings, clocks, online } = table;
   try {
     sessionStorage.setItem(ONLINE_STORE, JSON.stringify({
-      moves: game.history.map(moveCode), result: game.result, settings, clocks, online, savedAt: Date.now(),
+      variant: game.variant, moves: game.history.map(moveCode), result: game.result,
+      settings, clocks, online, savedAt: Date.now(),
     }));
   } catch { /* it just is not kept across a reload */ }
 }
@@ -1175,7 +1244,7 @@ function restoreOnline() {
   try {
     const saved = JSON.parse(sessionStorage.getItem(ONLINE_STORE));
     if (!saved) return false;
-    const next = newTable(START_FEN, saved.settings);
+    const next = newTable(STARTS[saved.variant], saved.settings);
     for (const code of saved.moves) if (!next.game.move(parseMove(code))) throw new Error('unplayable');
     next.game.result ??= saved.result;
     next.online = saved.online;
@@ -1233,11 +1302,7 @@ function drawLobby() {
   $('players').replaceChildren(...rows);
 }
 
-const CLOCK_NAMES = (clock) => {
-  if (!clock) return 'No clock';
-  const minutes = clock[0] / 60;
-  return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'} each${clock[1] ? `, plus ${clock[1]} seconds a move` : ''}`;
-};
+const clockName = (clock) => (clock ? `${speedOf(clock)} ${clock[0] / 60}+${clock[1]}` : 'No clock');
 
 const challengeForm = $('challenge-form');
 function openChallenge(player) {
@@ -1258,7 +1323,9 @@ challengeForm.addEventListener('submit', (event) => {
   const [minutes, inc] = data.get('clock').split('+').map(Number);
   const side = data.get('side');
   const me = side === 'random' ? Math.round(Math.random()) : side === 'black' ? BLACK : WHITE;
-  challenges.challenge({ id: player.id, name: player.name }, { clock: minutes ? [minutes * 60, inc] : null, me });
+  challenges.challenge({ id: player.id, name: player.name }, {
+    variant: data.get('variant'), clock: minutes ? [minutes * 60, inc] : null, me,
+  });
 });
 
 const OUTCOMES = {
@@ -1287,7 +1354,8 @@ function drawChallenges() {
     $('incoming-title').textContent = `${incoming.player.name} challenges you`;
     $('incoming-text').textContent = incoming.accepted
       ? 'Starting the game.'
-      : `${CLOCK_NAMES(incoming.clock)}. You play ${SIDE[incoming.me]}.`;
+      : `${incoming.variant === 'galactic' ? 'Galactic mode, ' : ''}${clockName(incoming.clock)}. You play ${SIDE[incoming.me]}.`;
+    $('incoming-galactic').hidden = incoming.accepted || incoming.variant !== 'galactic';
     $('incoming-actions').hidden = incoming.accepted;
     if (!theirs.open) {
       theirs.showModal();

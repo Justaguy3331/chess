@@ -12,16 +12,25 @@ export const BISHOP = 3;
 export const ROOK = 4;
 export const QUEEN = 5;
 export const KING = 6;
+export const SUPERNOVA = 7; // Galactic mode only
 
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+/**
+ * Galactic mode: the usual line-up with one more file on either side, which holds a pawn and a
+ * Supernova. A Supernova moves like a queen or a knight, and when it captures, every enemy
+ * piece next to that square is destroyed as well, except the king.
+ */
+export const GALACTIC_FEN = 'srnbqkbnrs/pppppppppp/10/10/10/10/PPPPPPPPPP/SRNBQKBNRS w KQkq - 0 1';
+export const STARTS = { classic: START_FEN, galactic: GALACTIC_FEN };
 
-// Pieces are (colour << 3 | type). The board is 0x88: rank * 16 + file.
-const LETTERS = ' pnbrqk';
+// Pieces are (colour << 3 | type). A square is rank * 16 + file. The files beyond the edge of
+// the board stay empty, so that a step over either side lands on one of them.
+const LETTERS = ' pnbrqks';
 export const typeOf = (p) => p & 7;
 export const colorOf = (p) => p >> 3;
 export const letterOf = (type) => LETTERS[type];
 
-export const squareName = (sq) => 'abcdefgh'[sq & 7] + ((sq >> 4) + 1);
+export const squareName = (sq) => 'abcdefghij'[sq & 15] + ((sq >> 4) + 1);
 export const squareIndex = (name) => (name.charCodeAt(1) - 49) * 16 + (name.charCodeAt(0) - 97);
 
 // Moves are packed into one integer: from | to | promotion | kind.
@@ -38,19 +47,31 @@ export const moveKind = (m) => (m >> 17) & 7;
 
 // Castling rights bits: 1 = K, 2 = Q, 4 = k, 8 = q.
 const RIGHTS = 'KQkq';
-const CASTLE_MASK = new Uint8Array(128).fill(15);
-CASTLE_MASK[0x04] = 12; // e1
-CASTLE_MASK[0x07] = 14; // h1
-CASTLE_MASK[0x00] = 13; // a1
-CASTLE_MASK[0x74] = 3; // e8
-CASTLE_MASK[0x77] = 11; // h8
-CASTLE_MASK[0x70] = 7; // a8
+
+/** What depends on the width of the board. The files are those of the king and rooks at the start. */
+function layout(files, king, queenRook, kingRook) {
+  const squares = [];
+  for (let rank = 0; rank < 8; rank += 1) for (let file = 0; file < files; file += 1) squares.push(rank * 16 + file);
+  const on = new Uint8Array(256); // look up with "& 255", which also covers negative numbers
+  for (const sq of squares) on[sq] = 1;
+  const home = [ // king, rook, colour, in the order of RIGHTS
+    [king, kingRook, WHITE],
+    [king, queenRook, WHITE],
+    [0x70 + king, 0x70 + kingRook, BLACK],
+    [0x70 + king, 0x70 + queenRook, BLACK],
+  ];
+  const castleMask = new Uint8Array(128).fill(15); // rights left after something moves from or to a square
+  home.forEach((pair, i) => pair.slice(0, 2).forEach((sq) => { castleMask[sq] &= ~(1 << i); }));
+  return { files, squares, on, home, castleMask };
+}
+const LAYOUTS = { 8: layout(8, 4, 0, 7), 10: layout(10, 5, 1, 8) };
 
 const KNIGHT_STEPS = [33, 31, 18, 14, -33, -31, -18, -14];
 const KING_STEPS = [1, -1, 16, -16, 17, 15, -17, -15];
 const DIAGONALS = [17, 15, -17, -15];
 const STRAIGHTS = [1, -1, 16, -16];
-const PROMOTIONS = [QUEEN, ROOK, BISHOP, KNIGHT];
+const PROMOTIONS = { 8: [QUEEN, ROOK, BISHOP, KNIGHT], 10: [SUPERNOVA, QUEEN, ROOK, BISHOP, KNIGHT] }; // best first
+const NONE = [];
 
 // Zobrist keys, from a fixed seed so that every run agrees.
 let seed = 0x9e3779b9;
@@ -65,8 +86,8 @@ const Z1 = table(16 * 128);
 const Z2 = table(16 * 128);
 const ZC1 = table(16);
 const ZC2 = table(16);
-const ZE1 = table(8);
-const ZE2 = table(8);
+const ZE1 = table(16);
+const ZE2 = table(16);
 const [ZS1, ZS2] = table(2);
 
 export class Position {
@@ -77,26 +98,32 @@ export class Position {
     this.load(fen);
   }
 
-  /** Reads a FEN string. Throws an Error with a readable message if it is not a legal set-up. */
+  /**
+   * Reads a FEN string. Throws an Error with a readable message if it is not a legal set-up.
+   * Rows of ten squares make it a Galactic board.
+   */
   load(fen) {
     const parts = String(fen).trim().split(/\s+/);
     const [placement, turn = 'w', castling = '-', ep = '-', half = '0', full = '1'] = parts;
     const rows = placement.split('/');
     if (rows.length !== 8) throw new Error('The position needs 8 rows separated by "/".');
 
+    const width = (row) => row.match(/10|./g)?.reduce((n, ch) => n + (Number(ch) || 1), 0);
+    const { files, squares, on, home, castleMask } = LAYOUTS[width(rows[0]) === 10 ? 10 : 8];
+
     const board = new Uint8Array(128);
     const kings = [[], []];
     rows.forEach((row, i) => {
       const rank = 7 - i;
       let file = 0;
-      for (const ch of row) {
-        if (/[1-8]/.test(ch)) {
+      for (const ch of row.match(files === 10 ? /10|./g : /./g) ?? []) {
+        if (Number(ch) > 0 && Number(ch) <= files) {
           file += Number(ch);
           continue;
         }
         const type = LETTERS.indexOf(ch.toLowerCase());
-        if (type < 1) throw new Error(`"${ch}" is not a chess piece.`);
-        if (file > 7) throw new Error(`Row ${rank + 1} has more than 8 squares.`);
+        if (type < 1 || (type === SUPERNOVA && files === 8)) throw new Error(`"${ch}" is not a chess piece.`);
+        if (file >= files) throw new Error(`Row ${rank + 1} has more than ${files} squares.`);
         const color = ch === ch.toLowerCase() ? BLACK : WHITE;
         if (type === PAWN && (rank === 0 || rank === 7)) {
           throw new Error('Pawns cannot stand on the first or last row.');
@@ -106,7 +133,7 @@ export class Position {
         if (type === KING) kings[color].push(sq);
         file += 1;
       }
-      if (file !== 8) throw new Error(`Row ${rank + 1} does not add up to 8 squares.`);
+      if (file !== files) throw new Error(`Row ${rank + 1} does not add up to ${files} squares.`);
     });
     if (kings[0].length !== 1 || kings[1].length !== 1) {
       throw new Error('Each side needs exactly one king.');
@@ -115,7 +142,7 @@ export class Position {
     if (!/^(-|K?Q?k?q?)$/.test(castling)) throw new Error('The castling field is not valid.');
     if (!/^\d+$/.test(half) || !/^\d+$/.test(full)) throw new Error('The move counters must be numbers.');
 
-    this.board = board;
+    Object.assign(this, { files, squares, on, castleMask, board });
     this.kings = [kings[0][0], kings[1][0]];
     this.turn = turn === 'w' ? WHITE : BLACK;
     this.half = Number(half);
@@ -124,12 +151,6 @@ export class Position {
 
     // Keep only the castling rights that the pieces on the board allow.
     this.castling = 0;
-    const home = [
-      [0x04, 0x07, WHITE],
-      [0x04, 0x00, WHITE],
-      [0x74, 0x77, BLACK],
-      [0x74, 0x70, BLACK],
-    ];
     home.forEach(([king, rook, color], i) => {
       const present = board[king] === ((color << 3) | KING) && board[rook] === ((color << 3) | ROOK);
       if (castling.includes(RIGHTS[i]) && present) this.castling |= 1 << i;
@@ -137,8 +158,8 @@ export class Position {
 
     this.ep = -1;
     if (ep !== '-') {
-      if (!/^[a-h][36]$/.test(ep)) throw new Error('The en passant square is not valid.');
-      const sq = squareIndex(ep);
+      const sq = /^[a-j][36]$/.test(ep) ? squareIndex(ep) : -1;
+      if (!on[sq & 255]) throw new Error('The en passant square is not valid.');
       const back = this.turn === WHITE ? -16 : 16;
       const rankOk = sq >> 4 === (this.turn === WHITE ? 5 : 2);
       const pawnThere = board[sq + back] === (((this.turn ^ 1) << 3) | PAWN);
@@ -154,16 +175,16 @@ export class Position {
   rehash() {
     let a = this.turn ? ZS1 : 0;
     let b = this.turn ? ZS2 : 0;
-    for (let sq = 0; sq < 120; sq += 1) {
-      if (sq & 0x88 || !this.board[sq]) continue;
+    for (const sq of this.squares) {
+      if (!this.board[sq]) continue;
       a ^= Z1[this.board[sq] * 128 + sq];
       b ^= Z2[this.board[sq] * 128 + sq];
     }
     a ^= ZC1[this.castling];
     b ^= ZC2[this.castling];
     if (this.ep >= 0) {
-      a ^= ZE1[this.ep & 7];
-      b ^= ZE2[this.ep & 7];
+      a ^= ZE1[this.ep & 15];
+      b ^= ZE2[this.ep & 15];
     }
     this.h1 = a;
     this.h2 = b;
@@ -174,7 +195,7 @@ export class Position {
     for (let rank = 7; rank >= 0; rank -= 1) {
       let row = '';
       let gap = 0;
-      for (let file = 0; file < 8; file += 1) {
+      for (let file = 0; file < this.files; file += 1) {
         const p = this.board[rank * 16 + file];
         if (!p) {
           gap += 1;
@@ -214,30 +235,34 @@ export class Position {
 
   /** Is `sq` attacked by any piece of colour `by`? */
   attacked(sq, by) {
-    const b = this.board;
+    const { board: b, on } = this;
     const c = by << 3;
+    const queen = c | QUEEN;
+    const nova = c | SUPERNOVA;
     const pawnRow = by === WHITE ? -16 : 16;
-    for (const side of [-1, 1]) {
+    for (let side = -1; side <= 1; side += 2) {
       const s = sq + pawnRow + side;
-      if (!(s & 0x88) && b[s] === (c | PAWN)) return true;
+      if (on[s & 255] && b[s] === (c | PAWN)) return true;
     }
     for (let i = 0; i < 8; i += 1) {
       const n = sq + KNIGHT_STEPS[i];
-      if (!(n & 0x88) && b[n] === (c | KNIGHT)) return true;
+      if (on[n & 255] && (b[n] === (c | KNIGHT) || b[n] === nova)) return true;
       const k = sq + KING_STEPS[i];
-      if (!(k & 0x88) && b[k] === (c | KING)) return true;
+      if (on[k & 255] && b[k] === (c | KING)) return true;
     }
     for (let i = 0; i < 4; i += 1) {
       let d = DIAGONALS[i];
-      for (let s = sq + d; !(s & 0x88); s += d) {
-        if (!b[s]) continue;
-        if (b[s] === (c | BISHOP) || b[s] === (c | QUEEN)) return true;
+      for (let s = sq + d; on[s & 255]; s += d) {
+        const p = b[s];
+        if (!p) continue;
+        if (p === (c | BISHOP) || p === queen || p === nova) return true;
         break;
       }
       d = STRAIGHTS[i];
-      for (let s = sq + d; !(s & 0x88); s += d) {
-        if (!b[s]) continue;
-        if (b[s] === (c | ROOK) || b[s] === (c | QUEEN)) return true;
+      for (let s = sq + d; on[s & 255]; s += d) {
+        const p = b[s];
+        if (!p) continue;
+        if (p === (c | ROOK) || p === queen || p === nova) return true;
         break;
       }
     }
@@ -251,17 +276,15 @@ export class Position {
   /** Moves that follow how the pieces move, but may still leave the own king in check. */
   pseudoMoves(capturesOnly = false) {
     const out = [];
-    const b = this.board;
+    const { board: b, on, squares } = this;
+    const promotions = PROMOTIONS[this.files];
     const us = this.turn;
     const forward = us === WHITE ? 16 : -16;
     const startRank = us === WHITE ? 1 : 6;
     const lastRank = us === WHITE ? 7 : 0;
 
-    for (let from = 0; from < 120; from += 1) {
-      if (from & 0x88) {
-        from += 7;
-        continue;
-      }
+    for (let at = 0; at < squares.length; at += 1) {
+      const from = squares[at];
       const p = b[from];
       if (!p || p >> 3 !== us) continue;
       const type = p & 7;
@@ -270,7 +293,7 @@ export class Position {
         const one = from + forward;
         if (!b[one]) {
           if (one >> 4 === lastRank) {
-            for (const promo of PROMOTIONS) out.push(pack(from, one, promo));
+            for (const promo of promotions) out.push(pack(from, one, promo));
           } else if (!capturesOnly) {
             out.push(pack(from, one));
             const two = one + forward;
@@ -279,9 +302,9 @@ export class Position {
         }
         for (const side of [-1, 1]) {
           const to = one + side;
-          if (to & 0x88) continue;
+          if (!on[to & 255]) continue;
           if (b[to] && b[to] >> 3 !== us) {
-            if (to >> 4 === lastRank) for (const promo of PROMOTIONS) out.push(pack(from, to, promo));
+            if (to >> 4 === lastRank) for (const promo of promotions) out.push(pack(from, to, promo));
             else out.push(pack(from, to));
           } else if (to === this.ep) {
             out.push(pack(from, to, 0, EN_PASSANT));
@@ -290,22 +313,22 @@ export class Position {
         continue;
       }
 
-      if (type === KNIGHT || type === KING) {
-        const steps = type === KNIGHT ? KNIGHT_STEPS : KING_STEPS;
+      if (type === KNIGHT || type === KING || type === SUPERNOVA) {
+        const steps = type === KING ? KING_STEPS : KNIGHT_STEPS;
         for (let i = 0; i < 8; i += 1) {
           const to = from + steps[i];
-          if (to & 0x88) continue;
+          if (!on[to & 255]) continue;
           if (b[to] ? b[to] >> 3 !== us : !capturesOnly) out.push(pack(from, to));
         }
         if (type === KING && !capturesOnly) this.castlingMoves(out, from);
-        continue;
+        if (type !== SUPERNOVA) continue;
       }
 
       const first = type === ROOK ? STRAIGHTS : DIAGONALS;
-      for (let set = 0; set < (type === QUEEN ? 2 : 1); set += 1) {
+      for (let set = 0; set < (type === QUEEN || type === SUPERNOVA ? 2 : 1); set += 1) {
         const steps = set ? STRAIGHTS : first;
         for (let i = 0; i < 4; i += 1) {
-          for (let to = from + steps[i]; !(to & 0x88); to += steps[i]) {
+          for (let to = from + steps[i]; on[to & 255]; to += steps[i]) {
             if (!b[to]) {
               if (!capturesOnly) out.push(pack(from, to));
               continue;
@@ -354,6 +377,20 @@ export class Position {
     });
   }
 
+  /** The squares whose pieces a move destroys besides the one it captures: a Supernova's blast. */
+  blast(m) {
+    const { board: b, on } = this;
+    const p = b[moveFrom(m)];
+    const to = moveTo(m);
+    if ((p & 7) !== SUPERNOVA || !b[to]) return NONE;
+    const out = [];
+    for (let i = 0; i < 8; i += 1) {
+      const sq = to + KING_STEPS[i];
+      if (on[sq & 255] && b[sq] && b[sq] >> 3 !== p >> 3 && (b[sq] & 7) !== KING) out.push(sq);
+    }
+    return out;
+  }
+
   put(p, sq) {
     this.board[sq] = p;
     this.h1 ^= Z1[p * 128 + sq];
@@ -378,9 +415,11 @@ export class Position {
     const back = us === WHITE ? -16 : 16;
     const capSq = kind === EN_PASSANT ? to + back : to;
     const captured = this.board[capSq];
+    const hits = (this.board[from] & 7) === SUPERNOVA ? this.blast(m) : NONE;
+    const blasted = hits.length ? hits.map((sq) => [sq, this.board[sq]]) : NONE;
 
     this.stack.push({
-      m, captured, capSq,
+      m, captured, capSq, blasted,
       castling: this.castling, ep: this.ep, half: this.half, full: this.full,
       h1: this.h1, h2: this.h2,
     });
@@ -394,18 +433,22 @@ export class Position {
 
     this.h1 ^= ZC1[this.castling];
     this.h2 ^= ZC2[this.castling];
-    this.castling &= CASTLE_MASK[from] & CASTLE_MASK[to];
+    this.castling &= this.castleMask[from] & this.castleMask[to];
+    for (let i = 0; i < hits.length; i += 1) {
+      this.lift(hits[i]);
+      this.castling &= this.castleMask[hits[i]];
+    }
     this.h1 ^= ZC1[this.castling];
     this.h2 ^= ZC2[this.castling];
 
     if (this.ep >= 0) {
-      this.h1 ^= ZE1[this.ep & 7];
-      this.h2 ^= ZE2[this.ep & 7];
+      this.h1 ^= ZE1[this.ep & 15];
+      this.h2 ^= ZE2[this.ep & 15];
     }
     this.ep = kind === DOUBLE_PUSH ? to + back : -1;
     if (this.ep >= 0) {
-      this.h1 ^= ZE1[this.ep & 7];
-      this.h2 ^= ZE2[this.ep & 7];
+      this.h1 ^= ZE1[this.ep & 15];
+      this.h2 ^= ZE2[this.ep & 15];
     }
 
     this.half = captured || (p & 7) === PAWN ? 0 : this.half + 1;
@@ -428,6 +471,7 @@ export class Position {
     b[to] = 0;
     b[from] = movePromo(u.m) ? (us << 3) | PAWN : p;
     if (u.captured) b[u.capSq] = u.captured;
+    for (let i = 0; i < u.blasted.length; i += 1) b[u.blasted[i][0]] = u.blasted[i][1];
     if ((p & 7) === KING) this.kings[us] = from;
     if (kind === CASTLE_KING) {
       b[to + 1] = b[to - 1];
@@ -456,8 +500,8 @@ export class Position {
     const us = p >> 3;
     const out = [];
     const step = (to) => {
-      if (!(to & 0x88)) out.push(to);
-      return !(to & 0x88);
+      if (this.on[to & 255]) out.push(to);
+      return this.on[to & 255] === 1;
     };
     if (type === PAWN) {
       const forward = us === WHITE ? 16 : -16;
@@ -471,6 +515,7 @@ export class Position {
       if (this.castling & (us === WHITE ? 1 : 4)) step(from + 2);
       if (this.castling & (us === WHITE ? 2 : 8)) step(from - 2);
     } else if (type) {
+      if (type === SUPERNOVA) KNIGHT_STEPS.forEach((d) => step(from + d));
       const lines = [...(type === ROOK ? [] : DIAGONALS), ...(type === BISHOP ? [] : STRAIGHTS)];
       for (const d of lines) for (let to = from + d; step(to); to += d);
     }
@@ -480,10 +525,8 @@ export class Position {
   /** Every piece on the board as { sq, type, color }. */
   pieces() {
     const list = [];
-    for (let sq = 0; sq < 120; sq += 1) {
-      if (!(sq & 0x88) && this.board[sq]) {
-        list.push({ sq, type: this.board[sq] & 7, color: this.board[sq] >> 3 });
-      }
+    for (const sq of this.squares) {
+      if (this.board[sq]) list.push({ sq, type: this.board[sq] & 7, color: this.board[sq] >> 3 });
     }
     return list;
   }
@@ -497,7 +540,7 @@ export class Position {
     const own = all.filter((p) => p.color === color);
     const other = all.filter((p) => p.color !== color);
     if (own.length === 0) return false;
-    if (own.some((p) => p.type === PAWN || p.type === ROOK || p.type === QUEEN)) return true;
+    if (own.some((p) => [PAWN, ROOK, QUEEN, SUPERNOVA].includes(p.type))) return true;
     if (own.some((p) => p.type === KNIGHT)) {
       // A lone knight mates only if the other side has something to block its own king with.
       return own.length > 1 || other.some((p) => p.type !== QUEEN);
@@ -519,7 +562,7 @@ export class Position {
    * checkmate is possible (FIDE 5.2.2).
    */
   lockedPosition() {
-    const b = this.board;
+    const { board: b, on } = this;
     const pawns = [];
     for (const p of this.pieces()) {
       if (p.type === PAWN) pawns.push(p);
@@ -533,7 +576,7 @@ export class Position {
       if ((b[sq + forward] & 7) !== PAWN) return false;
       for (const side of [-1, 1]) {
         const target = sq + forward + side;
-        if (target & 0x88) continue;
+        if (!on[target & 255]) continue;
         if ((b[target] & 7) === PAWN && b[target] >> 3 !== color) return false;
         guarded[color].add(target);
       }
@@ -545,7 +588,7 @@ export class Position {
         const sq = queue.pop();
         for (const step of KING_STEPS) {
           const to = sq + step;
-          if (to & 0x88 || seen.has(to) || guarded[color ^ 1].has(to)) continue;
+          if (!on[to & 255] || seen.has(to) || guarded[color ^ 1].has(to)) continue;
           if ((b[to] & 7) === PAWN) {
             if (b[to] >> 3 !== color) return false;
             continue;
@@ -602,6 +645,11 @@ export class Game {
     return this.pos.turn;
   }
 
+  /** 'classic' or 'galactic' */
+  get variant() {
+    return this.pos.files === 10 ? 'galactic' : 'classic';
+  }
+
   fen() {
     return this.pos.fen();
   }
@@ -624,6 +672,7 @@ export class Game {
       piece: typeOf(b[moveFrom(m)]),
       color: this.pos.turn,
       captured,
+      blasted: this.pos.blast(m).map((sq) => ({ square: squareName(sq), type: typeOf(b[sq]) })),
       promotion: movePromo(m),
       enPassant: kind === EN_PASSANT,
       castle: kind === CASTLE_KING ? 'king' : kind === CASTLE_QUEEN ? 'queen' : null,
@@ -782,6 +831,7 @@ export class Game {
       ['Result', this.resultCode()],
     ];
     if (timeControl) tags.push(['TimeControl', timeControl]);
+    if (this.variant === 'galactic') tags.push(['Variant', 'Galactic']);
     if (this.startFen !== START_FEN) tags.push(['SetUp', '1'], ['FEN', this.startFen]);
 
     const [, side, , , , full] = this.startFen.split(' ');

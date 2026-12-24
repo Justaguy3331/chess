@@ -4,9 +4,9 @@
 // ended). A lost message therefore does no harm: the next one repeats it. Everything that
 // arrives is checked against the rules here before it counts.
 
-import { WHITE, letterOf, QUEEN, ROOK, BISHOP, KNIGHT } from './chess.js';
+import { WHITE, STARTS, letterOf, QUEEN, ROOK, BISHOP, KNIGHT, SUPERNOVA } from './chess.js';
 
-const PROMOTION = { q: QUEEN, r: ROOK, b: BISHOP, n: KNIGHT };
+const PROMOTION = { q: QUEEN, r: ROOK, b: BISHOP, n: KNIGHT, s: SUPERNOVA };
 const ANSWER_TIME = 60000;
 
 export const moveCode = (mv) => mv.from + mv.to + (mv.promotion ? letterOf(mv.promotion) : '');
@@ -108,20 +108,28 @@ const validClock = (c) =>
   c === null || (Array.isArray(c) && c.length === 2 && c.every(Number.isInteger)
     && c[0] >= 10 && c[0] <= 10800 && c[1] >= 0 && c[1] <= 180);
 
+/** What a clock of [seconds, added seconds] is called, going by the length of a 40-move game. */
+export function speedOf([base, inc]) {
+  const seconds = base + 40 * inc;
+  if (seconds < 180) return 'Bullet';
+  if (seconds < 480) return 'Blitz';
+  return seconds < 1500 ? 'Rapid' : 'Classical';
+}
+
 /** One challenge out and one in at a time. */
 export class Challenges {
   constructor({ myId, send, isBusy, onChange, onStart }) {
     Object.assign(this, { myId, send, isBusy, onChange, onStart });
-    this.outgoing = null; // { cid, player, clock, me, state: waiting | declined | busy | expired }
-    this.incoming = null; // { cid, player, clock, me, accepted }
+    this.outgoing = null; // { cid, player, variant, clock, me, state: waiting | declined | busy | expired }
+    this.incoming = null; // { cid, player, variant, clock, me, accepted }
   }
 
   /** `me` is the colour this player gets; `clock` is [seconds, added seconds] or null. */
-  challenge(player, { clock, me }) {
+  challenge(player, { variant, clock, me }) {
     this.cancel();
     const cid = crypto.randomUUID();
-    this.outgoing = { cid, player, clock, me, state: 'waiting' };
-    this.send(player.id, { t: 'challenge', cid, clock, color: me ^ 1 });
+    this.outgoing = { cid, player, variant, clock, me, state: 'waiting' };
+    this.send(player.id, { t: 'challenge', cid, variant, clock, color: me ^ 1 });
     this.expire('outgoing', cid, ANSWER_TIME);
     this.onChange();
   }
@@ -164,14 +172,14 @@ export class Challenges {
   }
 
   begin(which) {
-    const { cid, player, clock, me } = this[which];
+    const { cid, player, variant, clock, me } = this[which];
     if (which === 'outgoing' && this.incoming) {
       this.send(this.incoming.player.id, { t: 'decline', cid: this.incoming.cid, busy: true });
     }
     this.outgoing = null;
     this.incoming = null;
     this.onChange();
-    this.onStart({ gid: cid, peer: player, clock, me });
+    this.onStart({ gid: cid, peer: player, variant, clock, me });
   }
 
   /** Returns true if the message was about a challenge. */
@@ -183,7 +191,8 @@ export class Challenges {
       && [cid, body.gid].includes(this.incoming.cid) ? this.incoming : null;
 
     if (body.t === 'challenge') {
-      if (typeof cid !== 'string' || !validClock(body.clock) || ![0, 1].includes(body.color) || cid.length > 40) return true;
+      if (typeof cid !== 'string' || cid.length > 40 || !validClock(body.clock) || ![0, 1].includes(body.color)
+        || !Object.keys(STARTS).includes(body.variant)) return true;
       const crossed = this.outgoing?.state === 'waiting' && this.outgoing.player.id === player.id;
       if (this.isBusy() || (this.incoming && this.incoming.player.id !== player.id) || this.incoming?.accepted) {
         this.send(player.id, { t: 'decline', cid, busy: true });
@@ -191,7 +200,9 @@ export class Challenges {
         // Both challenged each other: the one with the lower id is the one that counts.
       } else {
         if (crossed) this.outgoing = null;
-        this.incoming = { cid, player, clock: body.clock, me: body.color, accepted: false };
+        this.incoming = {
+          cid, player, variant: body.variant, clock: body.clock, me: body.color, accepted: false,
+        };
         this.expire('incoming', cid, ANSWER_TIME + 5000);
         if (crossed) this.accept();
         else this.onChange();
