@@ -63,7 +63,7 @@ GitHub Pages only serves files, so names, challenges and moves travel through tw
 
 ## Also included
 
-- Premoves against the computer and online: plan as many moves ahead as you like while the other side is thinking. If one of them turns out to be impossible, it is not played and the rest are cancelled
+- Premoves against the computer and online: plan as many moves ahead as you like while the other side is thinking, also onto one of your own pieces to take back at once if it gets taken. If one of them turns out to be impossible, it is not played and the rest are cancelled
 - A result screen when a game ends: won, lost or drawn, and why
 - Sounds for moves, captures, every special Galactic move and the end of a game, computed in the browser and easy to turn off
 - Computer opponent with three strengths
