@@ -154,6 +154,15 @@ button, input, select { font: inherit; color: inherit; }
 }
 .sq.early::after { background: var(--target-early); }
 .sq.early.takes::after { background: none; border-color: var(--target-early); }
+/* A premove that takes back on a square of one's own */
+.sq.back:not(.target)::after {
+  content: "";
+  position: absolute;
+  inset: 4%;
+  border: calc(var(--tall) / 110) solid var(--target-early);
+  border-radius: 50%;
+  pointer-events: none;
+}
 .sq.over { box-shadow: inset 0 0 0 4px rgb(255 255 255 / 0.75); }
 
 .coord {
