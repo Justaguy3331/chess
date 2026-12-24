@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Game, Position, START_FEN, WHITE, BLACK, squareIndex, squareName } from '../js/chess.js';
-import { Challenges, conclude, merge, moveCode, newOnline, offerStands, parseMove, snapshot } from '../js/online.js';
+import { Game, Position, START_FEN, GALACTIC_FEN, WHITE, BLACK, squareIndex, squareName } from '../js/chess.js';
+import { Challenges, conclude, merge, moveCode, newOnline, offerStands, parseMove, snapshot, speedOf } from '../js/online.js';
 import { cleanName, createIdentity, open, seal } from '../js/net.js';
 import { PacketReader, packet, publishPacket } from '../js/mqtt.js';
 
@@ -128,7 +128,7 @@ test('random games over a connection that loses half the messages', () => {
   let seed = 11;
   const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
   for (let n = 0; n < 40; n += 1) {
-    const both = pair({ base: 300, inc: 1 });
+    const both = pair({ base: 300, inc: 1 }, n % 2 ? GALACTIC_FEN : START_FEN);
     const send = (from) => {
       if (random() < 0.5) return;
       if (merge(both[from ^ 1], wire(both[from])).answer && random() < 0.5) merge(both[from], wire(both[from ^ 1]));
@@ -173,17 +173,19 @@ function room() {
   };
   return { ...people, deliver, started, busy };
 }
-const terms = { clock: [300, 2], me: BLACK };
+const terms = { variant: 'galactic', clock: [300, 2], me: BLACK };
 
 test('challenge, accept, and both start the same game', () => {
   const r = room();
   r.a.challenge({ id: 'b', name: 'B' }, terms);
   r.deliver();
-  assert.deepEqual([r.b.incoming.player.name, r.b.incoming.me, r.b.incoming.clock], ['A', WHITE, [300, 2]]);
+  const { player, me, variant, clock } = r.b.incoming;
+  assert.deepEqual([player.name, me, variant, clock], ['A', WHITE, 'galactic', [300, 2]]);
   r.b.accept();
   r.deliver();
   assert.equal(r.started.a.gid, r.started.b.gid);
   assert.deepEqual([r.started.a.me, r.started.b.me], [BLACK, WHITE]);
+  assert.deepEqual([r.started.a.variant, r.started.b.variant], ['galactic', 'galactic']);
 });
 
 test('declining, cancelling and being busy', () => {
@@ -228,12 +230,19 @@ test('a lost "start" is made up for by the first game message', () => {
 test('nonsense challenges are ignored', () => {
   const r = room();
   const from = { id: 'b', name: 'B' };
-  for (const bad of [{ clock: [1, 0], color: 0 }, { clock: 'x', color: 0 }, { clock: null, color: 7 }]) {
-    r.a.receive(from, { t: 'challenge', cid: 'c', ...bad });
+  for (const bad of [{ clock: [1, 0] }, { clock: 'x' }, { color: 7 }, { variant: 'toString' }, { variant: undefined }]) {
+    r.a.receive(from, { t: 'challenge', cid: 'c', variant: 'classic', clock: null, color: 0, ...bad });
     assert.equal(r.a.incoming, null);
   }
   r.a.receive(from, { t: 'start', cid: 'never offered' });
   assert.deepEqual(r.started, {});
+});
+
+test('time controls are named by their length', () => {
+  const names = { Bullet: ['1+0', '2+1'], Blitz: ['3+2', '5+0'], Rapid: ['10+0', '15+10'], Classical: ['30+0', '90+30'] };
+  for (const [name, clocks] of Object.entries(names)) {
+    for (const [minutes, inc] of clocks.map((c) => c.split('+').map(Number))) assert.equal(speedOf([minutes * 60, inc]), name);
+  }
 });
 
 // ---- Messages --------------------------------------------------------------
