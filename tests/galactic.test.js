@@ -485,6 +485,49 @@ test('premoves cover every legal Galactic move', () => {
   }
 });
 
+test('a premove can aim at a piece of ones own, to take back there', () => {
+  const onto = (fen, from, to) => new Game(fen).pos.premoves(squareIndex(from)).includes(squareIndex(to));
+  const wide = '5k4/10/10/3O6/2D1D5/1W1L1M1F2/2D1D3D1/3K6 b - - 0 1';
+  assert.ok(onto(wide, 'c4', 'd5') && onto(wide, 'e4', 'd5'), 'Drones guard the Orbiter');
+  assert.ok(onto(wide, 'd3', 'd5') && onto(wide, 'd3', 'f3'), 'the Laser would shoot there');
+  assert.ok(!onto(wide, 'd3', 'c2') && !onto(wide, 'd3', 'e4'), 'but not aslant');
+  assert.ok(!onto(wide, 'h3', 'i2'), 'a Frost moon takes nothing');
+  assert.ok(onto(wide, 'b3', 'd1'), 'a Wormhole swaps with its king');
+  assert.ok(!onto(wide, 'd3', 'd1') && !onto(wide, 'f3', 'd1'), 'nobody else can aim at the king');
+  const classic = '4k3/8/8/8/3Q4/2P1P3/2P5/R3KBNR b KQ - 0 1';
+  assert.ok(onto(classic, 'c3', 'd4') && onto(classic, 'e3', 'd4'));
+  assert.ok(!onto(classic, 'c2', 'c3'), 'a pawn takes nothing straight ahead');
+  assert.ok(onto(classic, 'h1', 'g1') && onto(classic, 'e1', 'f1'));
+  assert.ok(!onto(classic, 'e1', 'g1') && onto(classic, 'e1', 'c1'), 'no castling onto a piece');
+  assert.ok(!onto(classic, 'a1', 'e1'));
+  // The Laser stays where it is when it takes back.
+  const shot = new Game(wide).pos.ahead([{ from: squareIndex('d3'), to: squareIndex('d5') }], WHITE);
+  assert.equal(shot.placement(), '5k4/10/10/10/2D1D5/1W1L1M1F2/2D1D3D1/3K6');
+});
+
+test('whatever is taken, every way to take back could have been premoved', () => {
+  let backs = 0;
+  for (const fen of [
+    'r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R b KQkq - 0 1',
+    'r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 b - - 0 10',
+    '3wsk1h2/1dD2l3d/2o4u2/m3c2f2/2F2C3M/3U4O1/D2L3d1D/3H1KSW2 b - - 0 1',
+    '2msk1o3/dd1u1l2dd/2c1d1f3/3dD1d3/2DUd1D3/1L2D1CO2/DD3DF1DD/2MSK1H3 b - - 0 1',
+  ]) {
+    const g = new Game(fen);
+    const before = new Map(g.pos.pieces().filter((p) => p.color === WHITE)
+      .map((p) => [p.sq, g.pos.premoves(p.sq).map(squareName)]));
+    for (const taking of g.legalMoves().filter((m) => m.captured)) {
+      g.move(taking);
+      for (const reply of g.legalMoves().filter((m) => m.to === taking.to && m.captured)) {
+        assert.ok(before.get(squareIndex(reply.from)).includes(reply.to), `${moveCode(taking)} ${moveCode(reply)}`);
+        backs += 1;
+      }
+      g.undo();
+    }
+  }
+  assert.ok(backs > 25, `${backs} ways`);
+});
+
 test('any number of premoves can be planned, each from where the last one ended', () => {
   const plan = (g, text, color) => g.pos.ahead(
     text.split(' ').map((c) => ({ from: squareIndex(c.slice(0, 2)), to: squareIndex(c.slice(2, 4)) })), color,

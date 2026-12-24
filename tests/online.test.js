@@ -340,8 +340,10 @@ test('premoves follow the pattern of the piece, whatever is in the way', () => {
   assert.equal(from('e2'), 'd3 e3 e4 f3');
   assert.equal(from('g1'), 'e2 f3 h3');
   assert.equal(from('e7'), 'd6 e5 e6 f6');
-  assert.equal(from('a1'), 'a2 a3 a4 a5 a6 a7 a8 b1 c1 d1 e1 f1 g1 h1');
-  assert.equal(from('e1'), 'c1 d1 d2 e2 f1 f2 g1');
+  assert.equal(from('a1'), 'a2 a3 a4 a5 a6 a7 a8 b1 c1 d1 f1 g1 h1', 'all but the square of the own king');
+  assert.equal(from('e1'), 'd1 d2 e2 f1 f2', 'castling needs its square to be empty');
+  const open = new Position('r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R b KQkq - 0 1');
+  assert.equal(open.premoves(squareIndex('e1')).map(squareName).sort().join(' '), 'c1 d1 d2 e2 f1 f2 g1');
   assert.equal(from('e4'), '');
 });
 
