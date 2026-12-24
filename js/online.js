@@ -8,6 +8,7 @@ import { WHITE, STARTS, letterOf, QUEEN, ROOK, BISHOP, KNIGHT, SUPERNOVA } from 
 
 const PROMOTION = { q: QUEEN, r: ROOK, b: BISHOP, n: KNIGHT, s: SUPERNOVA };
 const ANSWER_TIME = 60000;
+const REPEAT = 3000; // messages can get lost, so what waits for an answer is said again
 
 export const moveCode = (mv) => mv.from + mv.to + (mv.promotion ? letterOf(mv.promotion) : '');
 export const parseMove = (code) => ({
@@ -122,6 +123,18 @@ export class Challenges {
     Object.assign(this, { myId, send, isBusy, onChange, onStart });
     this.outgoing = null; // { cid, player, variant, clock, me, state: waiting | declined | busy | expired }
     this.incoming = null; // { cid, player, variant, clock, me, accepted }
+    this.started = null; // cid of the game that began last
+    this.refused = new Set(); // cids turned down here
+  }
+
+  /** Sends a message now, and again and again for as long as `open` says that it needs an answer. */
+  insist(id, body, open) {
+    this.send(id, body);
+    const timer = setInterval(() => {
+      if (open()) this.send(id, body);
+      else clearInterval(timer);
+    }, REPEAT);
+    timer.unref?.();
   }
 
   /** `me` is the colour this player gets; `clock` is [seconds, added seconds] or null. */
@@ -129,7 +142,8 @@ export class Challenges {
     this.cancel();
     const cid = crypto.randomUUID();
     this.outgoing = { cid, player, variant, clock, me, state: 'waiting' };
-    this.send(player.id, { t: 'challenge', cid, variant, clock, color: me ^ 1 });
+    this.insist(player.id, { t: 'challenge', cid, variant, clock, color: me ^ 1 },
+      () => this.outgoing?.cid === cid && this.outgoing.state === 'waiting');
     this.expire('outgoing', cid, ANSWER_TIME);
     this.onChange();
   }
@@ -158,15 +172,17 @@ export class Challenges {
   accept() {
     if (!this.incoming || this.incoming.accepted) return;
     if (this.outgoing) this.cancel();
+    const { cid, player } = this.incoming;
     this.incoming.accepted = true;
-    this.send(this.incoming.player.id, { t: 'accept', cid: this.incoming.cid });
-    this.expire('incoming', this.incoming.cid, 12000);
+    this.insist(player.id, { t: 'accept', cid }, () => this.incoming?.cid === cid);
+    this.expire('incoming', cid, 4 * REPEAT + 2000);
     this.onChange();
   }
 
   decline() {
     if (!this.incoming) return;
     this.send(this.incoming.player.id, { t: 'decline', cid: this.incoming.cid });
+    this.refused.add(this.incoming.cid);
     this.incoming = null;
     this.onChange();
   }
@@ -178,6 +194,7 @@ export class Challenges {
     }
     this.outgoing = null;
     this.incoming = null;
+    this.started = cid;
     this.onChange();
     this.onStart({ gid: cid, peer: player, variant, clock, me });
   }
@@ -193,6 +210,11 @@ export class Challenges {
     if (body.t === 'challenge') {
       if (typeof cid !== 'string' || cid.length > 40 || !validClock(body.clock) || ![0, 1].includes(body.color)
         || !Object.keys(STARTS).includes(body.variant)) return true;
+      if (inc || cid === this.started) return true; // said again, and already known here
+      if (this.refused.has(cid)) {
+        this.send(player.id, { t: 'decline', cid });
+        return true;
+      }
       const crossed = this.outgoing?.state === 'waiting' && this.outgoing.player.id === player.id;
       if (this.isBusy() || (this.incoming && this.incoming.player.id !== player.id) || this.incoming?.accepted) {
         this.send(player.id, { t: 'decline', cid, busy: true });
@@ -211,7 +233,7 @@ export class Challenges {
       if (out?.state === 'waiting' && !this.isBusy()) {
         this.send(player.id, { t: 'start', cid });
         this.begin('outgoing');
-      } else this.send(player.id, { t: 'cancel', cid });
+      } else this.send(player.id, { t: cid === this.started ? 'start' : 'cancel', cid });
     } else if (body.t === 'decline') {
       if (out?.state === 'waiting') {
         out.state = body.busy ? 'busy' : 'declined';
