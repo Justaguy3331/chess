@@ -177,11 +177,62 @@ button, input, select { font: inherit; color: inherit; }
 .piece.black .line { stroke: #b9c7c1; }
 .piece.white .dot { fill: #22302d; stroke: none; }
 .piece.black .dot { fill: #d3deda; stroke: none; }
-.piece .core { fill: #f5a80f; stroke: none; }
+/* The parts of the Galactic pieces that glow in their own colour. */
+.piece .tint, .piece.black .tint { fill: var(--tint); stroke: none; }
+.piece .glow, .piece .glow > *, .piece g > .glow { fill: none; stroke: var(--tint); stroke-width: 4.6; stroke-linecap: round; }
+.piece g { fill: none; stroke: none; }
+.piece .beam { fill: var(--tint); fill-opacity: 0.42; stroke: none; }
+.piece .void { fill: #07040f; stroke: var(--tint); }
+.piece.white .edge { stroke: #22302d; }
+.piece.black .edge { stroke: #0b1110; }
+
+/* Held by a Frost moon */
+.sq.cold::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgb(190 238 255 / 0.85), rgb(86 200 238 / 0.55) 55%, rgb(190 238 255 / 0.8));
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.8);
+  pointer-events: none;
+}
+.sq.cold .piece { opacity: 0.72; }
+
+/* Which premove goes to this square */
+.sq.counted::before {
+  content: attr(data-turns);
+  position: absolute;
+  z-index: 3;
+  top: 3%;
+  right: 3%;
+  min-width: 1.5em;
+  padding: 0 0.3em;
+  border-radius: 1em;
+  inset: 3% 3% auto auto;
+  background: #22265f;
+  box-shadow: none;
+  color: #fff;
+  font: 700 clamp(10px, calc(var(--tall) / 46), 16px) / 1.5em var(--display);
+  text-align: center;
+  pointer-events: none;
+}
 
 .effects { position: absolute; inset: 0; z-index: 12; pointer-events: none; }
-.debris, .flash { position: absolute; }
-.debris { padding: 0.5%; }
+.effects > * { position: absolute; }
+.ghost { padding: 0.5%; }
+.ring { border: calc(var(--tall) / 90) solid var(--tint); border-radius: 50%; box-shadow: 0 0 18px var(--tint), inset 0 0 18px var(--tint); }
+.hole { border-radius: 50%; background: radial-gradient(circle, #07040f 0 38%, #a659f2 46%, rgb(166 89 242 / 0.35) 58%, transparent 70%); }
+/* A Laser's shot: from the middle of its square upwards, turned to where it goes. */
+.beam-shot::before {
+  content: "";
+  position: absolute;
+  left: 42%;
+  bottom: 65%;
+  width: 16%;
+  height: calc(var(--reach) * 100% - 15%);
+  border-radius: 99px;
+  background: linear-gradient(90deg, transparent, var(--tint) 25%, #fff 50%, var(--tint) 75%, transparent);
+  box-shadow: 0 0 16px var(--tint);
+}
 .flash {
   border-radius: 50%;
   background: radial-gradient(circle, #fff 0 12%, rgb(255 214 120 / 0.95) 26%, rgb(255 128 48 / 0.7) 46%, rgb(150 70 230 / 0.45) 60%, transparent 70%);
@@ -204,6 +255,53 @@ button, input, select { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .promotion button:hover, .promotion button:focus-visible { background: #efc64f; }
+
+/* ---- The end of a game ---- */
+
+.result {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: rgb(8 14 18 / 0.6);
+  animation: appear 0.25s ease-out;
+}
+.result-card {
+  position: relative;
+  z-index: 1;
+  width: min(350px, 100% - 24px);
+  max-height: calc(100% - 12px);
+  padding: 26px 24px 24px;
+  overflow-y: auto;
+  border-top: 9px solid var(--mood);
+  border-radius: 6px;
+  background: var(--paper);
+  box-shadow: 0 24px 70px rgb(0 0 0 / 0.55);
+  text-align: center;
+  animation: rise 0.35s cubic-bezier(.2, 1.3, .4, 1);
+}
+.result[data-mood="win"] { --mood: #2f9e58; --mood-ink: #1d7a40; }
+.result[data-mood="loss"] { --mood: #c4372a; --mood-ink: #b32c20; }
+.result[data-mood="draw"] { --mood: #6f7f8c; --mood-ink: #4f5d68; }
+@media (prefers-color-scheme: dark) {
+  .result[data-mood="win"] { --mood-ink: #63d18c; }
+  .result[data-mood="loss"] { --mood-ink: #f5897d; }
+  .result[data-mood="draw"] { --mood-ink: #b4c2cd; }
+}
+.result-title { color: var(--mood-ink); font: 600 clamp(34px, calc(var(--tall) / 13), 50px) / 1.1 var(--display); }
+.result-kings { display: flex; justify-content: center; }
+.result-kings .piece { width: 84px; height: 84px; }
+.result-kings .piece.black > * { stroke: #93a5a0; }
+.result[data-mood="loss"] .piece { transform: rotate(82deg) translateX(9px); }
+#result-text { margin-top: 4px; color: var(--ink-soft); font-size: 16px; }
+.result-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 20px; }
+.result-actions .btn { padding-block: 10px; overflow-wrap: anywhere; }
+#result-close { position: absolute; top: 10px; right: 10px; border-color: transparent; }
+.star { position: absolute; top: 50%; left: 50%; width: 20px; height: 20px; background: var(--tint); clip-path: polygon(50% 0, 62% 36%, 100% 36%, 69% 58%, 81% 95%, 50% 72%, 19% 95%, 31% 58%, 0 36%, 38% 36%); }
+@keyframes appear { from { opacity: 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(26px) scale(0.92); } }
 
 /* ---- Players and clocks ---- */
 
@@ -232,7 +330,11 @@ button, input, select { font: inherit; color: inherit; }
 .captured .piece.black > * { fill: #0b1110; stroke: #c5d3ce; }
 .captured .piece.black .line { stroke: none; }
 .captured .piece.white .line { stroke: none; }
-.captured .piece .core { fill: #f5a80f; stroke: none; }
+.captured .piece .tint, .captured .piece.black .tint { fill: var(--tint); stroke: none; }
+.captured .piece .void { fill: #07040f; }
+.captured .piece .beam { stroke: none; }
+.captured .piece .glow, .captured .piece g > .glow { fill: none; stroke: var(--tint); }
+.captured .piece g { fill: none; stroke: none; }
 .captured .lead { margin-left: 14px; color: var(--on-baize-soft); font-size: 14px; }
 .clock {
   margin-left: auto;
@@ -299,6 +401,10 @@ h1 { font: 600 25px/1 var(--display); }
 .prompts .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .prompts p { flex: 1 1 100%; font-weight: 600; }
 
+.about { display: flex; gap: 12px; align-items: center; min-height: 92px; margin-top: 10px; padding-block: 8px; background: var(--paper-shade); }
+.about span { flex: none; width: 60px; padding: 3px; border-radius: 3px; background: var(--sq-dark); }
+.about p { font-size: 14px; line-height: 1.4; }
+
 .lobby { margin-top: 14px; padding-block: 10px 8px; border-top: 1px solid var(--rule); }
 .lobby-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .lobby h2 { font: 600 17px/1.3 var(--display); }
@@ -329,6 +435,7 @@ h1 { font: 600 25px/1 var(--display); }
   text-align: left;
   cursor: pointer;
 }
+.moves button .piece { display: inline-block; width: 21px; height: 21px; margin: -4px 3px -5px -3px; }
 .moves button:hover { background: var(--paper-shade); }
 .moves button[aria-current] { background: var(--ink); color: var(--paper); font-weight: 600; }
 .moves .empty { display: block; padding-block: 12px; border: 0; color: var(--ink-soft); }
@@ -399,6 +506,10 @@ details .field { margin-top: 10px; }
 .rule h4 { margin: 0; font-size: 15px; }
 .rule p { grid-column: 1; color: var(--ink-soft); }
 .rule .btn { grid-column: 2; grid-row: 1 / span 2; }
+.rule.pictured { grid-template-columns: 52px 1fr auto; }
+.rule.pictured .piece { grid-row: 1 / span 2; }
+.rule.pictured h4, .rule.pictured p { grid-column: 2; }
+.rule.pictured .btn { grid-column: 3; }
 
 /* ---- Small screens: board first, sheet below ---- */
 
@@ -409,12 +520,18 @@ details .field { margin-top: 10px; }
   .sheet { width: 100%; max-width: 560px; min-height: 0; }
   .moves { flex: none; max-height: 260px; }
   .btn { min-height: 42px; }
+  .result-card { padding: 14px 16px 16px; }
+  .result-kings .piece { width: 60px; height: 60px; }
+  .result-actions { margin-top: 14px; }
+  #result-close { top: 4px; right: 4px; }
 }
 @media (max-width: 480px) {
   .rule { grid-template-columns: 1fr; }
   .rule .btn { grid-column: 1; grid-row: auto; justify-self: start; }
+  .rule.pictured { grid-template-columns: 44px 1fr; }
+  .rule.pictured .btn { grid-column: 2; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * { transition: none !important; }
+  * { transition: none !important; animation: none !important; }
 }
