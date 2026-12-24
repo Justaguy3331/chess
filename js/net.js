@@ -9,7 +9,7 @@ import { MqttLink } from './mqtt.js';
 
 const SERVERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 // The number goes up when older pages could not play with this one any more.
-const ROOT = 'board-lobby-5e1f9c37a2/2';
+const ROOT = 'board-lobby-5e1f9c37a2/3';
 const LOBBY = `${ROOT}/all`;
 const HEARTBEAT = 20000;
 const EXPIRY = 100000; // browsers slow the heartbeat of hidden tabs to once a minute

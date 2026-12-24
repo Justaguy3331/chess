@@ -4,10 +4,10 @@
 
 import {
   Game, Position, START_FEN, STARTS, WHITE, BLACK,
-  PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, SUPERNOVA,
-  squareName, squareIndex, moveFrom, moveTo, movePromo, reasonText,
+  KNIGHT, BISHOP, ROOK, QUEEN, KING, SUPERNOVA, COMET, UFO, MOTHERSHIP,
+  squareName, squareIndex, typeOf, colorOf, moveFrom, moveTo, movePromo, reasonText,
 } from './chess.js';
-import { pieceSvg } from './pieces.js';
+import { INFO, nameOf, pieceSvg, tintOf } from './pieces.js';
 import { RULES } from './rules.js';
 import { playSound, setSound, soundOn, wakeSound } from './sound.js';
 import { Net, cleanName, createIdentity } from './net.js';
@@ -17,9 +17,7 @@ import {
 
 const $ = (id) => document.getElementById(id);
 const SIDE = ['White', 'Black'];
-const PIECE_NAME = { [PAWN]: 'pawn', [KNIGHT]: 'knight', [BISHOP]: 'bishop', [ROOK]: 'rook', [QUEEN]: 'queen', [KING]: 'king', [SUPERNOVA]: 'supernova' };
-const PIECE_VALUE = { [PAWN]: 1, [KNIGHT]: 3, [BISHOP]: 3, [ROOK]: 5, [QUEEN]: 9, [KING]: 0, [SUPERNOVA]: 15 };
-const GALACTIC_TEXT = 'Two more files. Each side gets two Supernovas: they move like a queen and a knight, and when one captures, every enemy piece next to that square is destroyed too, except the king.';
+const GALACTIC_TEXT = 'Ten files, and ten new pieces: only the king is left from normal chess. Motherships, UFOs, Lasers, Black holes and more. Click a piece during the game to read what it does.';
 const STORE = 'chess.game.v1';
 const NAME_STORE = 'chess.name';
 // Kept per tab, so that a reload continues the game and a second tab is a second player.
@@ -59,7 +57,8 @@ let picked = null; // selected square, e.g. "e2"
 let committed = false; // touch-move: the picked piece has to be moved
 let viewing = null; // number of moves shown, or null for the current position
 let promoting = null; // { from, to } while the promotion picker is open
-let premove = null; // { from, to } to play as soon as it is our turn
+let queue = []; // premoves, { from, to }, played one by one as soon as it is our turn
+let asked = null; // { type, color } of the Galactic piece that is being explained
 let drag = null;
 let focusSquare = 'e2';
 let lastTick = performance.now();
@@ -121,34 +120,51 @@ function positionShown() {
   return pos;
 }
 
+/** The current position, with the waiting premoves already made. New premoves start from here. */
+const planned = () => table.game.pos.ahead(
+  queue.map(({ from, to }) => ({ from: squareIndex(from), to: squareIndex(to) })), myColor(),
+);
+
 function drawBoard() {
   const { game } = table;
-  const pos = positionShown();
+  const pos = canPremove() ? planned() : positionShown();
   const live = viewing === null;
+  // The piece in hand may just have been taken, or may be somewhere else without its premoves.
+  const held = picked && pos.board[squareIndex(picked)];
+  if (picked && live && !(held && colorOf(held) === myColor())) unpick();
   const plies = live ? game.history.length : viewing;
   const last = game.history[plies - 1];
   const early = canPremove();
   let targets = new Map();
-  if (picked && early) targets = new Map(game.pos.premoves(squareIndex(picked)).map((sq) => [squareName(sq), {}]));
+  if (picked && early) targets = new Map(pos.premoves(squareIndex(picked)).map((sq) => [squareName(sq), {}]));
   else if (picked) targets = new Map(game.legalMoves(picked).map((m) => [m.to, m]));
-  const checked = pos.inCheck() ? squareName(pos.kings[pos.turn]) : null;
+  const real = live ? game.pos : pos;
+  const checked = real.inCheck() ? squareName(real.kings[real.turn]) : null;
+  const order = new Map(); // which premoves go to a square, counted from 1
+  queue.forEach(({ to }, i) => order.set(to, [...(order.get(to) ?? []), i + 1]));
+  const starts = new Set(queue.map((p) => p.from));
 
   for (const [name, sq] of squares) {
     const code = pos.board[squareIndex(name)];
     if (sq.shown !== code) {
       sq.querySelector('.piece')?.remove();
-      if (code) sq.insertAdjacentHTML('beforeend', pieceSvg(code & 7, code >> 3));
+      if (code) sq.insertAdjacentHTML('beforeend', pieceSvg(typeOf(code), colorOf(code)));
       sq.shown = code;
     }
     const target = targets.get(name);
     const takes = target && (early ? Boolean(code) : Boolean(target.captured));
-    const mine = live && (early || humanTurn()) && code && code >> 3 === myColor();
+    const mine = live && (early || humanTurn()) && code && colorOf(code) === myColor();
+    const cold = code && game.variant === 'galactic' && pos.frozen(squareIndex(name));
+    const turns = order.get(name)?.join(' ') ?? '';
+    if ((sq.dataset.turns ?? '') !== turns) sq.dataset.turns = turns;
     const shade = (name.charCodeAt(0) + name.charCodeAt(1)) % 2 ? '' : ' dark';
     sq.className = `sq${shade}`
       + (mine ? ' mine' : '')
       + (last && (last.from === name || last.to === name) ? ' last' : '')
       + (picked === name ? ' picked' : '')
-      + (premove?.from === name || premove?.to === name ? ' queued' : '')
+      + (turns || starts.has(name) ? ' queued' : '')
+      + (turns && queue.length > 1 ? ' counted' : '')
+      + (cold ? ' cold' : '')
       + (drag?.piece && drag.name === name ? ' lifting' : '')
       + (target ? ' target' : '')
       + (target && early ? ' early' : '')
@@ -157,15 +173,22 @@ function drawBoard() {
     sq.tabIndex = name === focusSquare ? 0 : -1;
     sq.ariaPressed = picked === name ? 'true' : null;
     sq.ariaLabel = name
-      + (code ? `, ${SIDE[code >> 3].toLowerCase()} ${PIECE_NAME[code & 7]}` : ', empty')
+      + (code ? `, ${SIDE[colorOf(code)].toLowerCase()} ${nameOf(typeOf(code))}` : ', empty')
+      + (cold ? ', frozen' : '')
       + (checked === name ? ', in check' : '')
-      + (premove?.from === name ? ', premove from here' : premove?.to === name ? ', premove to here' : '')
+      + (turns ? `, premove ${turns} to here` : starts.has(name) ? ', premove from here' : '')
       + (target ? (early ? ', can premove here' : takes ? ', can take here' : ', can move here') : '');
+  }
+  // If the board was redrawn under a piece that is being dragged, go on with its new drawing.
+  if (drag?.piece && !drag.piece.isConnected) {
+    drag.piece = squares.get(drag.name).querySelector('.piece') ?? drag.piece;
+    drag.piece.classList.add('dragging');
+    drag.piece.style.transform = drag.at;
   }
 }
 
 /** Slides a piece that has just been drawn on `to` in from `from`. */
-function slide(from, to) {
+function slide(from, to, options = {}) {
   const piece = squares.get(to).querySelector('.piece');
   if (!piece || calmMotion.matches) return;
   const a = squares.get(from).getBoundingClientRect();
@@ -173,13 +196,17 @@ function slide(from, to) {
   squares.get(to).style.zIndex = 5;
   piece.animate(
     [{ transform: `translate(${a.x - b.x}px, ${a.y - b.y}px)` }, { transform: 'none' }],
-    { duration: 170, easing: 'cubic-bezier(.3,.1,.2,1)' },
+    { duration: 170, easing: 'cubic-bezier(.3,.1,.2,1)', fill: 'backwards', ...options },
   ).onfinish = () => { squares.get(to).style.zIndex = ''; };
 }
 
 function slideMove(mv, { backwards = false, skipMain = false } = {}) {
   const go = (from, to) => (backwards ? slide(to, from) : slide(from, to));
-  if (!skipMain) go(mv.from, mv.to);
+  if (mv.swap) go(mv.to, mv.from);
+  if (!skipMain && !mv.shot && !mv.swallowed) {
+    if (wentRound(mv) && !backwards) flyRound(mv);
+    else go(mv.from, mv.to);
+  }
   if (mv.castle) {
     const row = mv.from[1];
     const [from, to] = boardFiles() === 10
@@ -187,44 +214,156 @@ function slideMove(mv, { backwards = false, skipMain = false } = {}) {
       : { king: ['h', 'f'], queen: ['a', 'd'] }[mv.castle];
     go(from + row, to + row);
   }
-  if (!backwards) showBlast(mv);
+  if (!backwards && !calmMotion.matches) showEffects(mv);
 }
 
-/** A Supernova's blast: the destroyed pieces fly apart and a flash runs over them. */
-function showBlast(mv) {
-  if (!mv.blasted.length || calmMotion.matches) return;
-  const centre = placeOf(mv.to);
+// What happens on the board besides a piece sliding: only Galactic pieces do any of this.
+
+/** Puts something over the board, `cells` squares wide around `place`, and removes it after its animation. */
+function effect(className, { col, row }, cells, frames, options, html = '') {
   const width = 100 / boardFiles();
-  const add = (className, { col, row }, cells) => {
-    const node = el('div', { className });
-    Object.assign(node.style, {
-      left: `${(col - (cells - 1) / 2) * width}%`,
-      top: `${(row - (cells - 1) / 2) * 12.5}%`,
-      width: `${cells * width}%`,
-      height: `${cells * 12.5}%`,
-    });
-    $('effects').append(node);
-    return node;
-  };
-  const run = (node, frames, options) => {
-    node.animate(frames, { fill: 'both', ...options }).onfinish = () => node.remove();
-  };
-  for (const { square, type } of mv.blasted) {
-    const place = placeOf(square);
-    const node = add('debris', place, 1);
-    node.innerHTML = pieceSvg(type, mv.color ^ 1);
-    const [dx, dy] = [place.col - centre.col, place.row - centre.row];
-    run(node, [
-      { opacity: 1, transform: 'none' },
-      { opacity: 0.9, offset: 0.5 },
-      { opacity: 0, transform: `translate(${dx * 85}%, ${dy * 85}%) rotate(${(dx || dy) * 70}deg) scale(0.35)` },
-    ], { delay: 150, duration: 560, easing: 'cubic-bezier(.2,.5,.6,1)' });
+  const node = el('div', { className, innerHTML: html });
+  Object.assign(node.style, {
+    left: `${(col - (cells - 1) / 2) * width}%`,
+    top: `${(row - (cells - 1) / 2) * 12.5}%`,
+    width: `${cells * width}%`,
+    height: `${cells * 12.5}%`,
+  });
+  $('effects').append(node);
+  node.animate(frames, { fill: 'both', ...options }).onfinish = () => node.remove();
+  return node;
+}
+
+/** Did a Comet take the way over the edge of the board? */
+function wentRound(mv) {
+  const [a, b] = [placeOf(mv.from), placeOf(mv.to)];
+  return mv.piece === COMET && Math.abs(a.col - b.col) !== Math.abs(a.row - b.row);
+}
+
+/** The Comet leaves over one edge, and comes in over the other. */
+function flyRound(mv) {
+  if (calmMotion.matches) return;
+  const [a, b] = [placeOf(mv.from), placeOf(mv.to)];
+  const rows = b.row - a.row;
+  const cols = Math.abs(rows) * (b.col > a.col ? -1 : 1);
+  const [x, y] = [cols * 100, rows * 100];
+  const options = { duration: 300, easing: 'linear' };
+  effect('ghost', a, 1, [
+    { opacity: 1, transform: 'none' },
+    { opacity: 0, transform: `translate(${x / 2}%, ${y / 2}%)`, offset: 0.55 },
+    { opacity: 0, transform: `translate(${x}%, ${y}%)` },
+  ], options, pieceSvg(mv.piece, mv.color));
+  squares.get(mv.to).querySelector('.piece')?.animate([
+    { opacity: 0, transform: `translate(${-x * 1.11}%, ${-y * 1.11}%)` },
+    { opacity: 0, transform: `translate(${-x * 0.55}%, ${-y * 0.55}%)`, offset: 0.45 },
+    { opacity: 1, transform: 'none' },
+  ], options);
+}
+
+function showEffects(mv) {
+  const [start, goal] = [placeOf(mv.from), placeOf(mv.to)];
+  const [across, down] = [goal.col - start.col, goal.row - start.row];
+  const tint = tintOf(mv.piece);
+  const victim = mv.captured ? pieceSvg(mv.captured, mv.color ^ 1) : '';
+
+  if (mv.blasted.length) {
+    for (const { square, type } of mv.blasted) {
+      const place = placeOf(square);
+      const [dx, dy] = [place.col - goal.col, place.row - goal.row];
+      effect('ghost', place, 1, [
+        { opacity: 1, transform: 'none' },
+        { opacity: 0.9, offset: 0.5 },
+        { opacity: 0, transform: `translate(${dx * 85}%, ${dy * 85}%) rotate(${(dx || dy) * 70}deg) scale(0.35)` },
+      ], { delay: 150, duration: 560, easing: 'cubic-bezier(.2,.5,.6,1)' }, pieceSvg(type, mv.color ^ 1));
+    }
+    effect('flash', goal, 3.6, [
+      { opacity: 0, transform: 'scale(0.1)' },
+      { opacity: 1, transform: 'scale(0.55)', offset: 0.25 },
+      { opacity: 0, transform: 'scale(1)' },
+    ], { delay: 130, duration: 560, easing: 'ease-out' });
   }
-  run(add('flash', centre, 3.6), [
-    { opacity: 0, transform: 'scale(0.1)' },
-    { opacity: 1, transform: 'scale(0.55)', offset: 0.25 },
-    { opacity: 0, transform: 'scale(1)' },
-  ], { delay: 130, duration: 560, easing: 'ease-out' });
+  if (mv.shot) {
+    const beam = effect('beam-shot', start, 1, [
+      { opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.5 }, { opacity: 0 },
+    ], { duration: 330 });
+    beam.style.setProperty('--tint', tint);
+    beam.style.setProperty('--reach', Math.abs(across) + Math.abs(down));
+    beam.style.rotate = `${across ? (across > 0 ? 90 : -90) : down > 0 ? 180 : 0}deg`;
+    effect('ghost', goal, 1, [
+      { opacity: 1, transform: 'none', filter: 'none' },
+      { opacity: 1, transform: 'scale(1.08)', filter: 'brightness(3)', offset: 0.35 },
+      { opacity: 0, transform: 'scale(0.2) rotate(40deg)', filter: 'brightness(3)' },
+    ], { duration: 420, easing: 'ease-in' }, victim);
+  }
+  if (mv.swallowed) {
+    effect('ghost', goal, 1, [
+      { opacity: 1, transform: `translate(${-across * 100}%, ${-down * 100}%)` },
+      { opacity: 1, transform: 'none', offset: 0.3 },
+      { opacity: 0, transform: 'rotate(420deg) scale(0)' },
+    ], { duration: 720, easing: 'ease-in' }, pieceSvg(mv.piece, mv.color));
+    effect('hole', goal, 1.7, [
+      { opacity: 1, transform: 'scale(0.6)' },
+      { opacity: 1, transform: 'scale(1) rotate(-140deg)', offset: 0.6 },
+      { opacity: 0, transform: 'scale(0) rotate(-300deg)' },
+    ], { duration: 860, easing: 'ease-in-out' });
+  }
+  if (mv.leaves && mv.piece === UFO) {
+    slide(mv.to, mv.from, { duration: 380, delay: 90 });
+    for (const place of [goal, start]) {
+      effect('ring', place, 1.5, [{ opacity: 1, transform: 'scale(0.4)' }, { opacity: 0, transform: 'scale(1.15)' }],
+        { duration: 480, delay: place === start ? 330 : 0, easing: 'ease-out' }).style.setProperty('--tint', tint);
+    }
+  }
+  if (mv.leaves && mv.piece === MOTHERSHIP) {
+    squares.get(mv.from).querySelector('.piece')?.animate(
+      [{ transform: 'scale(0)' }, { transform: 'scale(1.2)', offset: 0.7 }, { transform: 'none' }],
+      { duration: 260, delay: 140, fill: 'backwards', easing: 'ease-out' },
+    );
+  }
+  if (mv.swap) {
+    for (const place of [goal, start]) {
+      effect('ring', place, 1.6, [{ opacity: 0.95, transform: 'scale(1.1)' }, { opacity: 0, transform: 'scale(0.2) rotate(120deg)' }],
+        { duration: 420, easing: 'ease-in' }).style.setProperty('--tint', tint);
+    }
+  }
+}
+
+/** The sound that says best what a move did. */
+function soundOf(mv) {
+  if (mv.blasted.length) return 'blast';
+  if (mv.swallowed) return 'swallow';
+  if (mv.shot) return 'laser';
+  if (mv.swap) return 'warp';
+  if (mv.leaves) return mv.piece === UFO ? 'abduct' : 'launch';
+  return mv.captured ? 'capture' : 'move';
+}
+
+/** The same in words, for the line under the headline. */
+function storyOf(mv) {
+  const lost = mv.blasted.length;
+  if (lost) return `Blast: ${lost} more ${lost === 1 ? 'piece' : 'pieces'} destroyed.`;
+  if (mv.swallowed) return `The Black hole took the ${nameOf(mv.piece)} with it.`;
+  if (mv.leaves && mv.piece === UFO) return `Abducted: the ${nameOf(mv.captured)} has changed sides.`;
+  if (mv.leaves) return 'The Mothership left a new Drone behind.';
+  if (mv.swap) return `The Wormhole swapped places with the ${nameOf(mv.swap)}.`;
+  return '';
+}
+
+/** In Galactic mode: what the piece does that was clicked last. */
+function drawAbout() {
+  const box = $('about');
+  box.hidden = table.game.variant !== 'galactic';
+  if (box.hidden) return;
+  if (!asked || !INFO[asked.type].text) {
+    box.replaceChildren(el('p', { textContent: 'Click any piece, also one of your opponent, to read what it does.' }));
+    return;
+  }
+  const { name } = INFO[asked.type];
+  const text = asked.cold ? 'Frozen by the Frost moon next to it. It cannot move or give check until the moon is gone.' : INFO[asked.type].text;
+  const p = el('p', {}, el('strong', { textContent: `${name[0].toUpperCase()}${name.slice(1)}. ` }), text);
+  const picture = el('span');
+  picture.innerHTML = pieceSvg(asked.type, asked.color);
+  box.replaceChildren(picture, p);
 }
 
 // ---- Everything around the board -----------------------------------------
@@ -235,9 +374,10 @@ function drawPlayers() {
   const taken = [[], []];
   for (const mv of game.history.slice(0, plies)) {
     if (mv.captured) taken[mv.color].push(mv.captured, ...mv.blasted.map((b) => b.type));
+    if (mv.swallowed) taken[mv.color ^ 1].push(mv.piece);
   }
   const worth = [0, 0];
-  for (const p of positionShown().pieces()) worth[p.color] += PIECE_VALUE[p.type];
+  for (const p of positionShown().pieces()) worth[p.color] += INFO[p.type].value;
 
   for (const [id, color] of [['player-top', flipped ? WHITE : BLACK], ['player-bottom', flipped ? BLACK : WHITE]]) {
     const box = $(id);
@@ -316,7 +456,7 @@ function drawStatus() {
     if (settings.mode === 'two') headline = `${SIDE[game.turn]} to move`;
     else if (humanTurn()) headline = 'Your move';
     else headline = online ? `${online.peer.name} to move` : 'Computer is thinking';
-    if (game.pos.inCheck()) line = `${SIDE[game.turn]} is in check.`;
+    if (game.pos.inCheck()) line = `${SIDE[game.turn]} is in check. ${note}`;
   }
   $('headline').textContent = headline;
   sub.textContent = line;
@@ -339,6 +479,10 @@ function drawPrompts() {
   const row = (text, ...buttons) =>
     rows.push(el('div', { className: 'row' }, ...(text ? [el('p', { textContent: text })] : []), ...buttons));
 
+  if (queue.length && viewing === null) {
+    row('', button(queue.length === 1 ? 'Cancel premove' : `Cancel ${queue.length} premoves`,
+      () => { queue = []; unpick(); render(); }, true));
+  }
   if (viewing !== null) {
     row('You are looking at an earlier position.', button('Go to current position', () => show(null), true));
   }
@@ -400,6 +544,13 @@ function drawMoves() {
       if (cell === 1) rows[0].append(el('span', { textContent: '…' }));
     }
     const button = el('button', { type: 'button', textContent: mv.san, onclick: () => show(i + 1) });
+    if (game.variant === 'galactic' && !mv.castle && /^[A-Z]/.test(mv.san)) {
+      // Ten new letters would be hard to read, so the piece itself stands in front.
+      button.innerHTML = pieceSvg(mv.piece, WHITE);
+      button.append(mv.san.slice(1));
+      button.ariaLabel = mv.san;
+      button.title = nameOf(mv.piece);
+    }
     if (i + 1 === current) button.setAttribute('aria-current', 'true');
     rows.at(-1).append(button);
   });
@@ -448,6 +599,7 @@ function render() {
   drawPrompts();
   drawMoves();
   drawTools();
+  drawAbout();
 }
 
 // ---- Playing -------------------------------------------------------------
@@ -458,7 +610,14 @@ function unpick() {
   closePromotion();
 }
 
+/** Explains the piece on a square, if there is one. */
+function ask(name) {
+  const code = squares.get(name).shown;
+  if (code) asked = { type: typeOf(code), color: colorOf(code), cold: squares.get(name).classList.contains('cold') };
+}
+
 function pick(name) {
+  ask(name);
   picked = name;
   committed = table.settings.touch && table.game.legalMoves(name).length > 0;
 }
@@ -466,8 +625,8 @@ function pick(name) {
 /** Tries to play from the picked square; opens the promotion picker when one is needed. */
 function attempt(to, dropped = false) {
   if (canPremove()) {
-    if (!table.game.pos.premoves(squareIndex(picked)).includes(squareIndex(to))) return false;
-    premove = { from: picked, to };
+    if (!planned().premoves(squareIndex(picked)).includes(squareIndex(to))) return false;
+    queue.push({ from: picked, to });
     unpick();
     render();
     return true;
@@ -478,11 +637,12 @@ function attempt(to, dropped = false) {
     openPromotion(picked, to);
     return true;
   }
-  play({ from: picked, to, promotion: 0 }, dropped);
+  play({ from: picked, to, promotion: 0 }, { dropped });
   return true;
 }
 
-function play(request, dropped = false) {
+/** `options` are those of moved(). */
+function play(request, options = {}) {
   const { game, settings, clocks } = table;
   settleClock();
   if (game.result) return; // the flag fell first
@@ -495,50 +655,67 @@ function play(request, dropped = false) {
   // An offer stands until the other player answers it, and playing on turns it down.
   if (table.offer !== null && table.offer !== mover) table.offer = null;
   if (table.online) sendView();
-  moved(mv, dropped);
+  moved(mv, options);
 }
 
-/** Shows a move that has just been played, by whoever. */
-function moved(mv, dropped = false) {
+/**
+ * Shows a move that has just been played, by whoever.
+ *   dropped  the piece was dragged, so it is there already
+ *   answers  the opponent's move that this premove answers; both are shown together
+ */
+function moved(mv, { dropped = false, answers = null } = {}) {
   const { game, settings } = table;
   const theirs = settings.mode !== 'two' && mv.color !== settings.human;
-  const lost = mv.blasted.length;
-  table.note = lost ? `Blast: ${lost} more ${lost === 1 ? 'piece' : 'pieces'} destroyed.` : '';
+  table.note = storyOf(mv) || (answers ? storyOf(answers) : '');
   table.flagAt = null;
   viewing = null;
+  if (theirs && !game.result && queue.length) {
+    const next = nextPremove();
+    if (next) {
+      play(next, { answers: mv });
+      return;
+    }
+    table.note = 'Your premove was not possible any more, so all premoves were cancelled.';
+  }
   // A piece already picked up for a premove stays in hand, unless it has just been taken.
-  if (!theirs || game.result || mv.to === picked) unpick();
-  if (!theirs || game.result) premove = null;
+  if (game.result || (!theirs && !answers) || (theirs && mv.to === picked)) unpick();
+  if (game.result) queue = [];
   render();
-  slideMove(mv, { skipMain: dropped });
-  playSound(lost ? 'blast' : mv.captured ? 'capture' : 'move');
+  if (answers) {
+    // The premoved piece has been standing there all along, so it only moves if it takes back.
+    const back = answers.to === mv.to;
+    slideMove(answers, { skipMain: back });
+    slideMove(mv, { skipMain: !back });
+    playSound(soundOf(answers));
+    setTimeout(() => playSound(soundOf(mv)), 110);
+  } else {
+    slideMove(mv, { skipMain: dropped });
+    playSound(soundOf(mv));
+  }
   save();
   if (game.result) {
-    setTimeout(() => playSound('end'), 280);
+    announce(950);
     drawLobby();
-  } else if (!theirs || !playPremove()) letComputerPlay();
+  } else letComputerPlay();
 }
 
-/** Plays the waiting premove if it is legal after all. */
-function playPremove() {
-  if (!premove) return false;
-  const { from, to } = premove;
-  premove = null;
-  const options = table.game.legalMoves(from).filter((m) => m.to === to);
-  if (options.length) play({ from, to, promotion: options[0].promotion }); // the best piece comes first
-  else render();
-  return options.length > 0;
+/** Takes the next premove from the queue. If it is not legal, it and all others are dropped. */
+function nextPremove() {
+  const { from, to } = queue.shift();
+  const [best] = table.game.legalMoves(from).filter((m) => m.to === to); // the best promotion comes first
+  if (!best) queue = [];
+  return best && { from, to, promotion: best.promotion };
 }
 
 /** The game ended without a move: by agreement, a claim, resigning or the clock. */
 function finish() {
   cancelThinking();
   unpick();
-  premove = null;
+  queue = [];
   viewing = null;
   table.offer = null;
   render();
-  playSound('end');
+  announce(150);
   save();
   drawLobby();
 }
@@ -547,8 +724,9 @@ function takeBack() {
   const { game, settings } = table;
   if (table.online) return;
   cancelThinking();
+  hideResult();
   unpick();
-  premove = null;
+  queue = [];
   viewing = null;
   let undone;
   do {
@@ -570,6 +748,7 @@ function show(plies) {
   const total = table.game.history.length;
   const from = viewing ?? total;
   const to = plies ?? total;
+  hideResult();
   unpick();
   viewing = to >= total ? null : Math.max(0, to);
   render();
@@ -579,8 +758,10 @@ function show(plies) {
 
 function start(fen, settings) {
   cancelThinking();
+  hideResult();
   unpick();
-  premove = null;
+  queue = [];
+  asked = null;
   forgetOnline();
   table = newTable(fen, settings);
   viewing = null;
@@ -598,6 +779,84 @@ function setFlip(value) {
   layBoard();
 }
 
+// ---- The end of a game ----------------------------------------------------
+
+let announcing = 0;
+
+/** Shows how the game ended, after `delay` milliseconds in which the last move can be seen. */
+function announce(delay) {
+  hideResult();
+  if (practice) {
+    playSound('draw');
+    return;
+  }
+  announcing = setTimeout(() => {
+    drawResult();
+    $('result').hidden = false;
+    const { mood } = $('result').dataset;
+    if (mood === 'win') celebrate();
+    $('result-again').focus({ focusVisible: false, preventScroll: true });
+    playSound(mood);
+  }, delay);
+}
+
+function hideResult() {
+  clearTimeout(announcing);
+  $('result').hidden = true;
+}
+
+function drawResult() {
+  const { game: { result }, settings, online } = table;
+  if (!result) return;
+  const { winner, reason } = result;
+  const two = settings.mode === 'two';
+  const won = two || winner === settings.human;
+  const loser = winner === null ? '' : two ? SIDE[winner ^ 1] : won ? playerName(winner ^ 1) : 'You';
+  const ways = {
+    checkmate: 'Checkmate.',
+    resignation: `${loser} resigned.`,
+    timeout: `${loser} ran out of time.`,
+    abandoned: `${loser} left the game.`,
+  };
+  const box = $('result');
+  box.dataset.mood = winner === null ? 'draw' : won ? 'win' : 'loss';
+  $('result-title').textContent = winner === null ? 'Draw' : two ? `${SIDE[winner]} wins` : won ? 'You won!' : 'You lost';
+  $('result-text').textContent = winner === null ? ENDINGS[reason] : ways[reason];
+  // The winner's king stands, the loser's has fallen. After a draw both stand.
+  const kings = winner === null ? [WHITE, BLACK] : [two || won ? winner : winner ^ 1];
+  $('result-kings').innerHTML = kings.map((color) => pieceSvg(KING, color)).join('');
+  const again = $('result-again');
+  again.disabled = Boolean(online && !net?.players.has(online.peer.id));
+  again.textContent = again.disabled ? `${online.peer.name} has left` : online ? 'Rematch' : 'Play again';
+}
+
+/** A handful of stars for the winner. */
+function celebrate() {
+  if (calmMotion.matches) return;
+  const box = $('result');
+  for (let i = 0; i < 26; i += 1) {
+    const star = el('i', { className: 'star' });
+    star.style.setProperty('--tint', ['#f5a80f', '#ffd76a', '#4b86f5', '#e34fcf', '#36c768'][i % 5]);
+    box.append(star);
+    const angle = (i / 26) * 2 * Math.PI;
+    const far = 150 + Math.random() * 170;
+    star.animate([
+      { opacity: 1, transform: 'translate(-50%, -50%) scale(0.3)' },
+      { opacity: 1, offset: 0.5 },
+      { opacity: 0, transform: `translate(calc(-50% + ${Math.cos(angle) * far}px), calc(-50% + ${Math.sin(angle) * far + 60}px)) scale(1) rotate(${angle * 200}deg)` },
+    ], { duration: 1100 + Math.random() * 500, easing: 'cubic-bezier(.1,.7,.4,1)', fill: 'both' }).onfinish = () => star.remove();
+  }
+}
+
+$('result-again').onclick = () => {
+  hideResult();
+  if (table.online) rematch();
+  else start(STARTS[table.game.variant], table.settings);
+};
+$('result-new').onclick = () => $('open-new').click();
+$('result-close').onclick = hideResult;
+$('result').addEventListener('click', (event) => { if (event.target === $('result')) hideResult(); });
+
 // ---- Trying out a rule ---------------------------------------------------
 
 function tryRule(rule) {
@@ -605,8 +864,9 @@ function tryRule(rule) {
   settleClock();
   save();
   cancelThinking();
+  hideResult();
   unpick();
-  premove = null;
+  queue = [];
   if (!practice) parked = { table, flipped };
   practice = rule;
   table = newTable(rule.fen, DEFAULTS);
@@ -615,12 +875,14 @@ function tryRule(rule) {
     table.clockLog.push(null);
   }
   viewing = null;
+  asked = rule.type ? { type: rule.type, color: table.game.turn } : null;
   setFlip(false);
   render();
 }
 
 function leavePractice() {
   unpick();
+  asked = null;
   practice = null;
   viewing = null;
   table = parked.table;
@@ -748,12 +1010,12 @@ function openPromotion(from, to) {
   box.style.left = `${(col * 100) / boardFiles()}%`;
   box.style.top = atTop ? '0' : 'auto';
   box.style.bottom = atTop ? 'auto' : '0';
-  const order = [QUEEN, KNIGHT, ROOK, BISHOP];
-  if (table.game.variant === 'galactic') order.unshift(SUPERNOVA);
-  const [best] = order;
+  const choices = table.game.legalMoves(from).filter((m) => m.to === to).map((m) => m.promotion);
+  const order = [SUPERNOVA, QUEEN, KNIGHT, ROOK, BISHOP].filter((type) => choices.includes(type));
+  order.push(...choices.filter((type) => !order.includes(type)));
   if (!atTop) order.reverse();
   box.replaceChildren(...order.map((type) => {
-    const button = el('button', { type: 'button', ariaLabel: PIECE_NAME[type], title: PIECE_NAME[type] });
+    const button = el('button', { type: 'button', ariaLabel: nameOf(type), title: nameOf(type) });
     button.innerHTML = pieceSvg(type, color);
     button.onclick = () => {
       const target = promoting;
@@ -763,7 +1025,7 @@ function openPromotion(from, to) {
     return button;
   }));
   box.hidden = false;
-  box.querySelector(`[aria-label=${PIECE_NAME[best]}]`).focus({ focusVisible: false });
+  box[atTop ? 'firstChild' : 'lastChild'].focus({ focusVisible: false }); // the best one
 }
 
 function closePromotion() {
@@ -783,13 +1045,20 @@ function onSquare(name) {
     render();
     return;
   }
-  if (!humanTurn() && !canPremove()) return;
-  premove = null;
+  const code = squares.get(name).shown;
+  if (!humanTurn() && !canPremove()) {
+    ask(name);
+    drawAbout();
+    return;
+  }
   if (picked && picked !== name && attempt(name)) return;
   if (committed) return;
-  const code = squares.get(name).shown;
-  if (picked !== name && code && code >> 3 === myColor()) pick(name);
-  else unpick();
+  if (picked !== name && code && colorOf(code) === myColor()) pick(name);
+  else {
+    if (!picked && !code) queue = [];
+    unpick();
+    ask(name);
+  }
   render();
 }
 
@@ -818,14 +1087,14 @@ window.addEventListener('pointermove', (event) => {
   const dy = event.clientY - drag.y;
   if (!drag.piece) {
     if (Math.hypot(dx, dy) < 5) return;
-    premove = null;
     pick(drag.name);
     render();
     drag.piece = squares.get(drag.name).querySelector('.piece');
     drag.piece.classList.add('dragging');
     squares.get(drag.name).classList.add('lifting');
   }
-  drag.piece.style.transform = `translate(${dx}px, ${dy}px)`;
+  drag.at = `translate(${dx}px, ${dy}px)`;
+  drag.piece.style.transform = drag.at;
   const over = squareAt(event.clientX, event.clientY);
   for (const [name, sq] of squares) sq.classList.toggle('over', name === over && sq.classList.contains('target'));
 });
@@ -842,7 +1111,7 @@ function endDrag(event, cancelled) {
   const to = cancelled ? null : squareAt(event.clientX, event.clientY);
   // The other side may have moved meanwhile, and even have taken the piece in hand.
   const code = squares.get(name).shown;
-  picked = code && code >> 3 === myColor() ? name : null;
+  picked = code && colorOf(code) === myColor() ? name : null;
   if (picked && (humanTurn() || canPremove()) && to && to !== name && attempt(to, true)) return;
   if (!committed) unpick();
   render();
@@ -851,9 +1120,9 @@ window.addEventListener('pointerup', (event) => endDrag(event, false));
 window.addEventListener('pointercancel', (event) => endDrag(event, true));
 
 board.addEventListener('contextmenu', (event) => {
-  if (!premove && !(picked && canPremove())) return;
+  if (!queue.length && !(picked && canPremove())) return;
   event.preventDefault();
-  premove = null;
+  queue = [];
   unpick();
   render();
 });
@@ -877,10 +1146,16 @@ document.addEventListener('keydown', (event) => {
   if (document.querySelector('dialog[open]') || event.target.closest?.('input, select')) return;
   const at = viewing ?? table.game.history.length;
   if (event.key === 'Escape') {
-    premove = null;
+    if (!$('result').hidden) {
+      hideResult();
+      return;
+    }
+    queue = [];
     if (promoting) closePromotion();
     else if (!committed) unpick();
     render();
+  } else if (event.target.closest?.('#result')) {
+    // The arrow keys belong to the board, not to the window over it.
   } else if (event.key === 'ArrowLeft' && at > 0) show(at - 1);
   else if (event.key === 'ArrowRight' && at < table.game.history.length) show(at + 1);
 });
@@ -959,6 +1234,7 @@ const showAiFields = () => { $('ai-fields').hidden = form.elements.mode.value !=
 for (const node of document.querySelectorAll('.galactic-text')) node.textContent = GALACTIC_TEXT;
 form.addEventListener('change', showAiFields);
 $('open-new').onclick = () => {
+  hideResult();
   form.elements.fen.value = '';
   $('fen-error').textContent = '';
   showAiFields();
@@ -990,8 +1266,9 @@ form.addEventListener('submit', (event) => {
 $('rules-list').append(...RULES.map(({ group, items }) => el('section', { className: 'rules-group' },
   el('h3', { textContent: group }),
   ...items.map((rule) => {
-    const row = el('div', { className: 'rule' },
+    const row = el('div', { className: `rule${rule.type ? ' pictured' : ''}` },
       el('h4', { textContent: rule.name }), el('p', { textContent: rule.text }));
+    if (rule.type) row.insertAdjacentHTML('afterbegin', pieceSvg(rule.type, WHITE));
     if (rule.fen) {
       row.append(el('button', {
         type: 'button',
@@ -1107,6 +1384,7 @@ async function goOnline() {
 function playersChanged() {
   watchOpponent();
   drawPrompts();
+  if (!$('result').hidden) drawResult();
   drawLobby();
 }
 
@@ -1184,8 +1462,10 @@ function startOnline({ gid, peer, variant, clock, me }) {
   }
   if (!table.online) save(); // the local game waits until this one is closed
   cancelThinking();
+  hideResult();
   unpick();
-  premove = null;
+  queue = [];
+  asked = null;
   viewing = null;
   table = newTable(STARTS[variant], {
     ...DEFAULTS, mode: 'online', human: me, clock: clock && { base: clock[0], inc: clock[1] },
@@ -1218,7 +1498,9 @@ function forgetOnline() {
 /** Closes a finished online game and brings back the local one. */
 function leaveOnline() {
   forgetOnline();
+  hideResult();
   unpick();
+  asked = null;
   viewing = null;
   table = newTable(START_FEN, DEFAULTS);
   flipped = false;

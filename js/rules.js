@@ -1,16 +1,22 @@
 // The rules list. Entries with `fen` can be tried on the board; `moves` are played first.
 
+import {
+  GALACTIC_FEN, DRONE, SUPERNOVA, MOTHERSHIP, ORBITER, LASER, UFO, BLACK_HOLE, COMET, FROST, WORMHOLE,
+} from './chess.js';
+import { INFO } from './pieces.js';
+
 const SHUFFLE = 'g1f3 g8f6 f3g1 f6g8 ';
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-const GALACTIC = 'srnbqkbnrs/pppppppppp/10/10/10/10/PPPPPPPPPP/SRNBQKBNRS w KQkq - 0 1';
+/** A piece of Galactic mode, explained as everywhere else, with a position to try it. */
+const piece = (type, fen, hint) => ({ name: INFO[type].name, text: INFO[type].text, type, fen, hint });
 
 export const RULES = [
   {
     group: 'Playing here',
     items: [
       {
-        name: 'Premove',
-        text: 'While the computer or your online opponent is thinking, you can already make your next move. It is played at once if it is legal by then. Click the board or press Escape to take it back. A premoved pawn becomes a queen, or a Supernova in Galactic mode.',
+        name: 'Premoves',
+        text: 'While the other side is thinking you can already make your next moves, as many as you like. They are played one by one, each as soon as it is your turn. If one of them is not legal by then, it and all the following ones are cancelled. Press Escape, right-click or click an empty square to cancel them yourself. A premoved promotion becomes a queen, or a Supernova in Galactic mode.',
       },
     ],
   },
@@ -19,27 +25,25 @@ export const RULES = [
     items: [
       {
         name: 'The board',
-        text: 'Ten files instead of eight. The usual line-up stands in the middle, with a pawn and a Supernova at each end. All other rules are those of normal chess. Choose Galactic under New game, or when you challenge someone.',
-        fen: GALACTIC,
+        text: 'Ten files, and only the king is left of the usual pieces. Check, checkmate and all kinds of draws work as in normal chess. There is no castling and no en passant. Click a piece during a game to read what it does.',
+        fen: GALACTIC_FEN,
         hint: 'This is how a Galactic game starts.',
       },
+      piece(DRONE, '5k4/2d7/10/6d3/5d4/4D5/8D1/5K4 w - - 0 1', 'The Drone on e3 can take the one on f4, or go to d4 or e4.'),
+      piece(SUPERNOVA, '3o1k1f1m/dd2dddudd/7dd1/10/3S6/10/DD3DDD2/3O1K2M1 w - - 0 1', 'Take on a7 or g7 with the Supernova on d4 and watch what stands next to it.'),
+      piece(MOTHERSHIP, '5k4/3d6/10/7o2/10/3M6/7D2/5K4 w - - 0 1', 'Take on d7 with the Mothership. A Drone stays behind on d3.'),
+      piece(ORBITER, '5k4/10/2d1u5/3dd5/4O5/3DD5/10/5K4 w - - 0 1', 'Pick up the Orbiter on e4. It can jump over the Drones and take on c6 or e6.'),
+      piece(LASER, '5k4/10/4o5/10/10/2u1L5/3DD5/5K4 w - - 0 1', 'Take on e6 or c3 with the Laser on e3. It stays where it is.'),
+      piece(UFO, '5k4/2m1d5/10/10/3U6/10/5D4/5K4 w - - 0 1', 'Take the Mothership on c7 with the UFO on d4. It is yours then, on d4.'),
+      piece(BLACK_HOLE, '5k4/4o5/10/4H5/10/10/3L6/5K4 b - - 0 1', 'Black to move: take the Black hole on e5 with the Orbiter, and both are gone.'),
+      piece(COMET, '7k2/10/3o6/10/10/10/9C/5K4 w - - 0 1', 'Take the Orbiter on d6 with the Comet on j2: out over the right edge, and back in on the left.'),
+      piece(FROST, '5k4/10/3m6/2F1u5/10/10/3L6/5K4 b - - 0 1', 'Black to move: the Mothership next to the Frost moon is frozen. The UFO is not.'),
+      piece(WORMHOLE, '5k4/7W2/2m7/10/10/10/9m/5K1S2 w - - 0 1', 'Move the Wormhole from h7 onto the Supernova on h1, and they swap places.'),
       {
-        name: 'Supernova',
-        text: 'It moves like a queen or like a knight, whichever you like.',
-        fen: '5k4/p4p3p/10/10/4S5/10/P4P3P/5K4 w - - 0 1',
-        hint: 'Pick up the Supernova on e4 to see where it can go.',
-      },
-      {
-        name: 'Blast',
-        text: 'When a Supernova captures, every enemy piece next to that square is destroyed as well, even another Supernova. Kings survive, and your own pieces are safe. Other pieces do not blast, and a Supernova that moves without capturing does not either.',
-        fen: '1r3k2rs/pp2pppnbp/7pp1/10/3S6/10/PP3PPP2/1R3K2R1 w KQkq - 0 1',
-        hint: 'Take on a7 or g7 with the Supernova on d4 and watch what stands next to it.',
-      },
-      {
-        name: 'Promotion to a Supernova',
-        text: 'In this mode a pawn that reaches the last row can also become a Supernova.',
-        fen: '5k4/P8p/10/10/10/10/9P/5K4 w - - 0 1',
-        hint: 'Push the pawn to a8.',
+        name: 'Promoting a Drone',
+        text: 'A Drone that reaches the last row becomes a Supernova, Mothership, Orbiter or UFO. You choose.',
+        fen: '5k4/D9/10/10/10/10/9D/5K4 w - - 0 1',
+        hint: 'Push the Drone to a8 or b8.',
       },
     ],
   },

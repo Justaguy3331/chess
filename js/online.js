@@ -4,15 +4,15 @@
 // ended). A lost message therefore does no harm: the next one repeats it. Everything that
 // arrives is checked against the rules here before it counts.
 
-import { WHITE, STARTS, letterOf, QUEEN, ROOK, BISHOP, KNIGHT, SUPERNOVA } from './chess.js';
+import { WHITE, STARTS, letterOf, typeOfLetter } from './chess.js';
 
-const PROMOTION = { q: QUEEN, r: ROOK, b: BISHOP, n: KNIGHT, s: SUPERNOVA };
+const PROMOTION = 'qrbnsmou'; // letters a move may end with
 const ANSWER_TIME = 60000;
 const REPEAT = 3000; // messages can get lost, so what waits for an answer is said again
 
 export const moveCode = (mv) => mv.from + mv.to + (mv.promotion ? letterOf(mv.promotion) : '');
 export const parseMove = (code) => ({
-  from: code.slice(0, 2), to: code.slice(2, 4), promotion: PROMOTION[code[4]] ?? 0,
+  from: code.slice(0, 2), to: code.slice(2, 4), promotion: PROMOTION.includes(code[4]) ? typeOfLetter(code[4]) : 0,
 });
 
 /** The online half of a table: who plays, draw offers by colour, and how a player ended it. */

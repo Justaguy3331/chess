@@ -1,8 +1,8 @@
 // The computer opponent: iterative-deepening alpha-beta over the rules engine.
 
 import {
-  Position, WHITE, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, SUPERNOVA,
-  moveFrom, moveTo, movePromo, moveKind, EN_PASSANT,
+  Position, WHITE, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, SUPERNOVA, DRONE, BLACK_HOLE, WORMHOLE, LASER,
+  UFO, MOTHERSHIP, COMET, ORBITER, FROST, moveFrom, moveTo, movePromo, moveKind, EN_PASSANT, SWAP, SHOT,
 } from './chess.js';
 
 export const LEVELS = {
@@ -12,7 +12,12 @@ export const LEVELS = {
 };
 
 const MATE = 100000;
-const VALUE = [0, 100, 320, 330, 500, 900, 0, 1500];
+/** What a piece is worth, in hundredths of a pawn, by type. */
+export const VALUE = [0, 100, 320, 330, 500, 900, 0];
+Object.assign(VALUE, {
+  [SUPERNOVA]: 1500, [DRONE]: 130, [BLACK_HOLE]: 400, [WORMHOLE]: 280, [LASER]: 480,
+  [UFO]: 430, [MOTHERSHIP]: 650, [COMET]: 400, [ORBITER]: 520, [FROST]: 330,
+});
 
 // Square bonuses in centipawns from White's side, row 8 first.
 const TABLES = {
@@ -47,7 +52,15 @@ const TABLES = {
     -10, 0, 5, 0, 0, 0, 0, -10, -20, -10, -10, -5, -5, -10, -10, -20,
   ],
 };
-TABLES[SUPERNOVA] = TABLES[QUEEN];
+TABLES[DRONE] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 90, 90, 90, 90, 90, 90, 90, 90,
+  45, 45, 45, 50, 50, 45, 45, 45, 20, 20, 25, 30, 30, 25, 20, 20,
+  5, 5, 10, 20, 20, 10, 5, 5, 0, 5, 5, 10, 10, 5, 5, 0,
+  5, 5, 0, -10, -10, 0, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+for (const type of [SUPERNOVA, LASER, MOTHERSHIP]) TABLES[type] = TABLES[QUEEN];
+for (const type of [BLACK_HOLE, UFO, ORBITER, FROST]) TABLES[type] = TABLES[KNIGHT];
+for (const type of [WORMHOLE, COMET]) TABLES[type] = TABLES[BISHOP];
 const KING_EARLY = [
   -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30,
   -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30,
@@ -87,11 +100,11 @@ export function evaluate(pos) {
   for (let i = 0; i < squares.length; i += 1) {
     const sq = squares[i];
     const p = b[sq];
-    const type = p & 7;
+    const type = p & 31;
     if (!p || type === KING) continue;
-    const color = p >> 3;
+    const color = p >> 5;
     score[color] += VALUE[type] + pieces[type][color === WHITE ? sq : sq ^ TURN_ROUND];
-    if (type !== PAWN) heavy += VALUE[type];
+    if (type !== PAWN && type !== DRONE) heavy += VALUE[type];
   }
   const early = Math.min(1, heavy / 6200);
   for (const color of [0, 1]) {
@@ -126,7 +139,7 @@ class Search {
     this.deadline = Date.now() + ms;
     this.nodes = 0;
     this.killers = [];
-    this.history = new Int32Array(16 * 128);
+    this.history = new Int32Array(64 * 128);
     this.ttKey1 = new Int32Array(TT_MASK + 1);
     this.ttKey2 = new Int32Array(TT_MASK + 1);
     this.ttMove = new Int32Array(TT_MASK + 1);
@@ -152,14 +165,17 @@ class Search {
     const killers = this.killers[ply] ?? [];
     const rank = (m) => {
       if (m === first) return 1e9;
-      const victim = moveKind(m) === EN_PASSANT ? PAWN : b[moveTo(m)] & 7;
+      const kind = moveKind(m);
+      const victim = kind === EN_PASSANT ? PAWN : kind === SWAP ? 0 : b[moveTo(m)] & 31;
       const piece = b[moveFrom(m)];
+      const type = piece & 31;
       let s = movePromo(m) ? VALUE[movePromo(m)] + 1e6 : 0;
       if (victim) {
-        s += 1e6 + VALUE[victim] * 10 - VALUE[piece & 7] / 10;
-        for (const sq of this.pos.blast(m)) s += VALUE[b[sq] & 7] * 10;
-      }
-      else if (killers.includes(m)) s += 9e5;
+        s += 1e6 + VALUE[victim] * 10 - VALUE[type] / 10;
+        if (type === SUPERNOVA) for (const sq of this.pos.blast(m)) s += VALUE[b[sq] & 31] * 10;
+        else if (type === UFO || type === MOTHERSHIP) s += VALUE[this.pos.leaves(m)] * 10;
+        if (victim === BLACK_HOLE && kind !== SHOT) s -= VALUE[type] * 10;
+      } else if (killers.includes(m)) s += 9e5;
       else s += this.history[piece * 128 + moveTo(m)];
       return s;
     };
@@ -215,7 +231,8 @@ class Search {
     let bestMove = 0;
     let played = 0;
     for (const m of this.order(pos.pseudoMoves(), first, ply)) {
-      const isQuiet = !pos.board[moveTo(m)] && !movePromo(m) && moveKind(m) !== EN_PASSANT;
+      const kind = moveKind(m);
+      const isQuiet = kind === SWAP || (!pos.board[moveTo(m)] && !movePromo(m) && kind !== EN_PASSANT);
       const piece = pos.board[moveFrom(m)];
       if (!pos.make(m)) {
         pos.unmake();
