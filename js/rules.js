@@ -5,6 +5,15 @@ const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 export const RULES = [
   {
+    group: 'Playing here',
+    items: [
+      {
+        name: 'Premove',
+        text: 'While the computer or your online opponent is thinking, you can already make your next move. It is played at once if it is legal by then. Click the board or press Escape to take it back. A premoved pawn always becomes a queen.',
+      },
+    ],
+  },
+  {
     group: 'Special moves',
     items: [
       {

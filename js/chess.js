@@ -445,6 +445,38 @@ export class Position {
     this.h2 = u.h2;
   }
 
+  /**
+   * Squares a piece could go to if the board changed in its favour: its pattern of movement,
+   * whatever stands in the way. These are the choices for a premove, which is checked as an
+   * ordinary move once the other side has played.
+   */
+  premoves(from) {
+    const p = this.board[from];
+    const type = p & 7;
+    const us = p >> 3;
+    const out = [];
+    const step = (to) => {
+      if (!(to & 0x88)) out.push(to);
+      return !(to & 0x88);
+    };
+    if (type === PAWN) {
+      const forward = us === WHITE ? 16 : -16;
+      step(from + forward);
+      if (from >> 4 === (us === WHITE ? 1 : 6)) step(from + 2 * forward);
+      step(from + forward - 1);
+      step(from + forward + 1);
+    } else if (type === KNIGHT) KNIGHT_STEPS.forEach((d) => step(from + d));
+    else if (type === KING) {
+      KING_STEPS.forEach((d) => step(from + d));
+      if (this.castling & (us === WHITE ? 1 : 4)) step(from + 2);
+      if (this.castling & (us === WHITE ? 2 : 8)) step(from - 2);
+    } else if (type) {
+      const lines = [...(type === ROOK ? [] : DIAGONALS), ...(type === BISHOP ? [] : STRAIGHTS)];
+      for (const d of lines) for (let to = from + d; step(to); to += d);
+    }
+    return out;
+  }
+
   /** Every piece on the board as { sq, type, color }. */
   pieces() {
     const list = [];
@@ -552,6 +584,7 @@ const REASONS = {
   agreement: 'agreement',
   'resignation-no-mate': 'resignation, but the opponent cannot checkmate',
   'timeout-no-mate': 'time ran out, but the opponent cannot checkmate',
+  abandoned: 'the opponent leaving',
 };
 export const reasonText = (result) => REASONS[result.reason];
 
@@ -691,6 +724,11 @@ export class Game {
     this.concede(color, 'timeout');
   }
 
+  /** The player of `color` has gone away and the other one claims the game. */
+  abandon(color) {
+    if (!this.result) this.result = { winner: color ^ 1, reason: 'abandoned' };
+  }
+
   // Resigning or running out of time only loses if the opponent could still checkmate.
   concede(color, reason) {
     if (this.result) return;
@@ -765,6 +803,7 @@ export class Game {
       if (lines.at(-1).length + word.length > 78) lines.push('');
       lines[lines.length - 1] += (lines.at(-1) ? ' ' : '') + word;
     }
-    return `${tags.map(([k, v]) => `[${k} "${v}"]`).join('\n')}\n\n${lines.join('\n')}\n`;
+    const quoted = (v) => String(v).replace(/[\\"]/g, '\\$&');
+    return `${tags.map(([k, v]) => `[${k} "${quoted(v)}"]`).join('\n')}\n\n${lines.join('\n')}\n`;
   }
 }
