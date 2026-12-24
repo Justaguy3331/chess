@@ -4,7 +4,7 @@
 
 import {
   Game, Position, START_FEN, STARTS, WHITE, BLACK,
-  KNIGHT, BISHOP, ROOK, QUEEN, KING, SUPERNOVA, COMET, UFO, MOTHERSHIP,
+  KNIGHT, BISHOP, ROOK, QUEEN, KING, SUPERNOVA, COMET, UFO, MOTHERSHIP, WORMHOLE,
   squareName, squareIndex, typeOf, colorOf, moveFrom, moveTo, movePromo, reasonText,
 } from './chess.js';
 import { INFO, nameOf, pieceSvg, tintOf } from './pieces.js';
@@ -57,7 +57,7 @@ let picked = null; // selected square, e.g. "e2"
 let committed = false; // touch-move: the picked piece has to be moved
 let viewing = null; // number of moves shown, or null for the current position
 let promoting = null; // { from, to } while the promotion picker is open
-let queue = []; // premoves, { from, to }, played one by one as soon as it is our turn
+let queue = []; // premoves, { from, to, back }, played one by one; `back` if it takes back on a square of ours
 let asked = null; // { type, color } of the Galactic piece that is being explained
 let drag = null;
 let focusSquare = 'e2';
@@ -143,6 +143,7 @@ function drawBoard() {
   const order = new Map(); // which premoves go to a square, counted from 1
   queue.forEach(({ to }, i) => order.set(to, [...(order.get(to) ?? []), i + 1]));
   const starts = new Set(queue.map((p) => p.from));
+  const backs = new Set(queue.filter((p) => p.back).map((p) => p.to));
 
   for (const [name, sq] of squares) {
     const code = pos.board[squareIndex(name)];
@@ -164,6 +165,7 @@ function drawBoard() {
       + (picked === name ? ' picked' : '')
       + (turns || starts.has(name) ? ' queued' : '')
       + (turns && queue.length > 1 ? ' counted' : '')
+      + (backs.has(name) ? ' back' : '')
       + (cold ? ' cold' : '')
       + (drag?.piece && drag.name === name ? ' lifting' : '')
       + (target ? ' target' : '')
@@ -177,7 +179,8 @@ function drawBoard() {
       + (cold ? ', frozen' : '')
       + (checked === name ? ', in check' : '')
       + (turns ? `, premove ${turns} to here` : starts.has(name) ? ', premove from here' : '')
-      + (target ? (early ? ', can premove here' : takes ? ', can take here' : ', can move here') : '');
+      + (backs.has(name) ? ', to take back' : '')
+      + (target ? (early ? (mine ? ', can take back here' : ', can premove here') : takes ? ', can take here' : ', can move here') : '');
   }
   // If the board was redrawn under a piece that is being dragged, go on with its new drawing.
   if (drag?.piece && !drag.piece.isConnected) {
@@ -625,8 +628,11 @@ function pick(name) {
 /** Tries to play from the picked square; opens the promotion picker when one is needed. */
 function attempt(to, dropped = false) {
   if (canPremove()) {
-    if (!planned().premoves(squareIndex(picked)).includes(squareIndex(to))) return false;
-    queue.push({ from: picked, to });
+    const pos = planned();
+    if (!pos.premoves(squareIndex(picked)).includes(squareIndex(to))) return false;
+    const there = pos.board[squareIndex(to)];
+    const swaps = typeOf(pos.board[squareIndex(picked)]) === WORMHOLE;
+    queue.push({ from: picked, to, back: Boolean(there) && colorOf(there) === myColor() && !swaps });
     unpick();
     render();
     return true;
@@ -670,12 +676,16 @@ function moved(mv, { dropped = false, answers = null } = {}) {
   table.flagAt = null;
   viewing = null;
   if (theirs && !game.result && queue.length) {
+    const { to, back } = queue[0];
     const next = nextPremove();
     if (next) {
       play(next, { answers: mv });
       return;
     }
-    table.note = 'Your premove was not possible any more, so all premoves were cancelled.';
+    const there = game.pos.board[squareIndex(to)];
+    table.note = back && there && colorOf(there) === settings.human
+      ? `Nothing was taken on ${to}, so your premoves were cancelled.`
+      : 'Your premove was not possible any more, so all premoves were cancelled.';
   }
   // A piece already picked up for a premove stays in hand, unless it has just been taken.
   if (game.result || (!theirs && !answers) || (theirs && mv.to === picked)) unpick();

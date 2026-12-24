@@ -16,7 +16,7 @@ export const RULES = [
     items: [
       {
         name: 'Premoves',
-        text: 'While the other side is thinking you can already make your next moves, as many as you like. They are played one by one, each as soon as it is your turn. If one of them is not legal by then, it and all the following ones are cancelled. Press Escape, right-click or click an empty square to cancel them yourself. A premoved promotion becomes a queen, or a Supernova in Galactic mode.',
+        text: 'While the other side is thinking you can already make your next moves, as many as you like. They are played one by one, each as soon as it is your turn. You can also premove onto one of your own pieces: if it gets taken there, you take back at once. If one of them is not legal by then, it and all the following ones are cancelled. Press Escape, right-click or click an empty square to cancel them yourself. A premoved promotion becomes a queen, or a Supernova in Galactic mode.',
       },
     ],
   },

@@ -749,7 +749,16 @@ export class Position {
       if (type === SUPERNOVA) KNIGHT_STEPS.forEach((d) => step(from + d));
       glide(KING_STEPS, 9);
     }
-    return out;
+    // A square with a piece of one's own can be aimed at to take back there, should that piece be taken.
+    return out.filter((to) => {
+      const there = this.board[to];
+      if (!there || there >> 5 !== us || type === WORMHOLE) return true;
+      if ((there & 31) === KING || type === FROST) return false;
+      const straight = (to & 15) === (from & 15) || to >> 4 === from >> 4;
+      if (type === PAWN) return !straight;
+      if (type === LASER) return straight;
+      return type !== KING || Math.abs(to - from) !== 2;
+    });
   }
 
   /**
@@ -769,7 +778,7 @@ export class Position {
       else if (type === WORMHOLE && there >> 5 === color && there) kind = SWAP;
       else if (type === LASER) {
         const near = KING_STEPS.includes(to - from);
-        if (!near || (there && there >> 5 !== color)) kind = SHOT;
+        if (!near || there) kind = SHOT;
       }
       // Aiming at a square of one's own means taking back there, so by then that piece is gone.
       if (there && there >> 5 === color && kind !== SWAP) pos.lift(to);
