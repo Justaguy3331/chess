@@ -2,6 +2,7 @@
 
 const SHUFFLE = 'g1f3 g8f6 f3g1 f6g8 ';
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const GALACTIC = 'srnbqkbnrs/pppppppppp/10/10/10/10/PPPPPPPPPP/SRNBQKBNRS w KQkq - 0 1';
 
 export const RULES = [
   {
@@ -9,7 +10,36 @@ export const RULES = [
     items: [
       {
         name: 'Premove',
-        text: 'While the computer or your online opponent is thinking, you can already make your next move. It is played at once if it is legal by then. Click the board or press Escape to take it back. A premoved pawn always becomes a queen.',
+        text: 'While the computer or your online opponent is thinking, you can already make your next move. It is played at once if it is legal by then. Click the board or press Escape to take it back. A premoved pawn becomes a queen, or a Supernova in Galactic mode.',
+      },
+    ],
+  },
+  {
+    group: 'Galactic mode',
+    items: [
+      {
+        name: 'The board',
+        text: 'Ten files instead of eight. The usual line-up stands in the middle, with a pawn and a Supernova at each end. All other rules are those of normal chess. Choose Galactic under New game, or when you challenge someone.',
+        fen: GALACTIC,
+        hint: 'This is how a Galactic game starts.',
+      },
+      {
+        name: 'Supernova',
+        text: 'It moves like a queen or like a knight, whichever you like.',
+        fen: '5k4/p4p3p/10/10/4S5/10/P4P3P/5K4 w - - 0 1',
+        hint: 'Pick up the Supernova on e4 to see where it can go.',
+      },
+      {
+        name: 'Blast',
+        text: 'When a Supernova captures, every enemy piece next to that square is destroyed as well, even another Supernova. Kings survive, and your own pieces are safe. Other pieces do not blast, and a Supernova that moves without capturing does not either.',
+        fen: '1r3k2rs/pp2pppnbp/7pp1/10/3S6/10/PP3PPP2/1R3K2R1 w KQkq - 0 1',
+        hint: 'Take on a7 or g7 with the Supernova on d4 and watch what stands next to it.',
+      },
+      {
+        name: 'Promotion to a Supernova',
+        text: 'In this mode a pawn that reaches the last row can also become a Supernova.',
+        fen: '5k4/P8p/10/10/10/10/9P/5K4 w - - 0 1',
+        hint: 'Push the pawn to a8.',
       },
     ],
   },

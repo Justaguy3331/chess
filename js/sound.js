@@ -41,12 +41,31 @@ function note(out, rate, { at = 0, pitch, level = 0.5, fade = 0.16 }) {
   }
 }
 
+/** Adds a deep boom: a falling tone under a rumble of noise. */
+function boom(out, rate, { at = 0, level = 1 }) {
+  const start = Math.round(at * rate);
+  let phase = 0;
+  let smooth = 0;
+  for (let i = 0; start + i < out.length; i += 1) {
+    const t = i / rate;
+    phase += (2 * Math.PI * (42 + 120 * Math.exp(-t / 0.06))) / rate;
+    smooth += 0.09 * (Math.random() * 2 - 1 - smooth);
+    const v = Math.sin(phase) * Math.exp(-t / 0.22) + smooth * 3.2 * Math.exp(-t / 0.16);
+    out[start + i] += v * level * Math.min(1, t / 0.003);
+  }
+}
+
 const RECIPES = {
   move: [0.2, 0.62, (out, rate) => knock(out, rate, {})],
   // A capture is two contacts: the sharp one of the taken piece, then the landing.
   capture: [0.24, 0.72, (out, rate) => {
     knock(out, rate, { pitch: 1.55, level: 0.72, click: 0.55 });
     knock(out, rate, { at: 0.038, pitch: 1.06, level: 1, click: 0.35 });
+  }],
+  // The Supernova lands, and what stands around it blows up.
+  blast: [1.1, 0.85, (out, rate) => {
+    knock(out, rate, { level: 0.6 });
+    boom(out, rate, { at: 0.14 });
   }],
   notify: [0.7, 0.34, (out, rate) => {
     note(out, rate, { pitch: 587.3 });
