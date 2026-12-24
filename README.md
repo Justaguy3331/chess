@@ -26,9 +26,20 @@ One gap: dead positions that still contain other pieces, such as a locked wall w
 
 The **Rules** button explains each rule and sets up a position to try it.
 
+## Galactic mode
+
+Pick **Galactic** under New game or when challenging somebody. The board gets two more files, one on each side of the usual line-up, and each of them holds a pawn and a new piece, the **Supernova** (letter S).
+
+- It moves like a queen or a knight.
+- When it captures, every enemy piece next to that square is destroyed as well, other Supernovas included. Kings survive, and its own side is safe.
+- A pawn that reaches the last row can become a Supernova too.
+- Everything else is normal chess. In castling the king moves two squares as always, starting from the f-file.
+
+The starting position as FEN: `srnbqkbnrs/pppppppppp/10/10/10/10/PPPPPPPPPP/SRNBQKBNRS w KQkq - 0 1`
+
 ## Playing online
 
-Enter a name, and everyone who has the page open shows up under **Players online**. **Challenge** asks somebody to a game, with or without a clock. Draw offers, resigning, rematches and reloading the page in the middle of a game all work. If an opponent disappears, the win can be claimed after 45 seconds.
+Enter a name, and everyone who has the page open shows up under **Players online**. **Challenge** asks somebody to a game of normal chess or Galactic, as Bullet (1+0, 2+1), Blitz (3+2, 5+0), Rapid (10+0, 15+10), Classical (30+0) or without a clock. 3+2 means 3 minutes each, plus 2 seconds for every move. Draw offers, resigning, rematches and reloading the page in the middle of a game all work. If an opponent disappears, the win can be claimed after 45 seconds.
 
 GitHub Pages only serves files, so names, challenges and moves travel through two free public MQTT servers, `broker.emqx.io` and `broker.hivemq.com`. What that means:
 
@@ -65,7 +76,7 @@ Then open http://localhost:8123.
 npm test
 ```
 
-The move generator is checked against published move counts for six standard positions, and each rule has its own tests. Online games are tested over a simulated connection that loses half of the messages.
+The move generator is checked against published move counts for six standard positions, and each rule has its own tests. For Galactic mode, a second and much simpler set of rules plays along through random games, and both have to agree on every move. Online games are tested over a simulated connection that loses half of the messages.
 
 ## Files
 

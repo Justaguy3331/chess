@@ -16,6 +16,7 @@
     <div class="player" id="player-top"></div>
     <div class="board-wrap">
       <div class="board" id="board" role="group" aria-label="Chess board"></div>
+      <div class="effects" id="effects" aria-hidden="true"></div>
       <div class="promotion" id="promotion" role="dialog" aria-label="Promote pawn to" hidden></div>
     </div>
     <div class="player" id="player-bottom"></div>
@@ -23,7 +24,7 @@
 
   <aside class="sheet">
     <header class="sheet-head">
-      <h1>Chess</h1>
+      <h1 id="mode-title">Chess</h1>
       <div class="head-actions">
         <button type="button" class="btn quiet icon" id="sound" aria-label="Sound" aria-pressed="true">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path class="body" d="M3 7.500h3L10.500 4v12L6 12.500H3z"/><path class="waves" d="M13 7.300a4 4 0 0 1 0 5.400M15.300 5a7.200 7.200 0 0 1 0 10"/><path class="cross" d="m13.500 7.800 4.400 4.400m0-4.400-4.400 4.400"/></svg>
@@ -81,6 +82,14 @@
 <dialog id="new-dialog" aria-labelledby="new-title">
   <form method="dialog" id="new-form">
     <h2 id="new-title">New game</h2>
+    <fieldset>
+      <legend>Mode</legend>
+      <div class="choices">
+        <label><input type="radio" name="variant" value="classic" checked><span>Normal chess</span></label>
+        <label><input type="radio" name="variant" value="galactic"><span>Galactic</span></label>
+      </div>
+      <p class="galactic-text"></p>
+    </fieldset>
     <fieldset>
       <legend>Opponent</legend>
       <div class="choices">
@@ -171,16 +180,43 @@
 <dialog id="challenge-dialog" aria-labelledby="challenge-title">
   <form method="dialog" id="challenge-form">
     <h2 id="challenge-title"></h2>
-    <label class="field">Clock
-      <select name="clock">
-        <option value="">No clock</option>
-        <option value="1+0">1 minute</option>
-        <option value="3+2">3 minutes + 2 seconds a move</option>
-        <option value="5+0">5 minutes</option>
-        <option value="10+0" selected>10 minutes</option>
-        <option value="15+10">15 minutes + 10 seconds a move</option>
-      </select>
-    </label>
+    <fieldset>
+      <legend>Mode</legend>
+      <div class="choices">
+        <label><input type="radio" name="variant" value="classic" checked><span>Normal chess</span></label>
+        <label><input type="radio" name="variant" value="galactic"><span>Galactic</span></label>
+      </div>
+      <p class="galactic-text"></p>
+    </fieldset>
+    <fieldset aria-describedby="times-note">
+      <legend>Time</legend>
+      <div class="times">
+        <span aria-hidden="true">Bullet</span>
+        <div class="choices">
+          <label><input type="radio" name="clock" value="1+0" aria-label="Bullet 1+0"><span>1+0</span></label>
+          <label><input type="radio" name="clock" value="2+1" aria-label="Bullet 2+1"><span>2+1</span></label>
+        </div>
+        <span aria-hidden="true">Blitz</span>
+        <div class="choices">
+          <label><input type="radio" name="clock" value="3+2" aria-label="Blitz 3+2"><span>3+2</span></label>
+          <label><input type="radio" name="clock" value="5+0" aria-label="Blitz 5+0"><span>5+0</span></label>
+        </div>
+        <span aria-hidden="true">Rapid</span>
+        <div class="choices">
+          <label><input type="radio" name="clock" value="10+0" aria-label="Rapid 10+0" checked><span>10+0</span></label>
+          <label><input type="radio" name="clock" value="15+10" aria-label="Rapid 15+10"><span>15+10</span></label>
+        </div>
+        <span aria-hidden="true">Classical</span>
+        <div class="choices">
+          <label><input type="radio" name="clock" value="30+0" aria-label="Classical 30+0"><span>30+0</span></label>
+        </div>
+        <span aria-hidden="true">Unlimited</span>
+        <div class="choices">
+          <label><input type="radio" name="clock" value="" aria-label="No clock"><span>No clock</span></label>
+        </div>
+      </div>
+      <p class="hint" id="times-note">3+2 means 3 minutes each, plus 2 seconds for every move.</p>
+    </fieldset>
     <fieldset>
       <legend>You play</legend>
       <div class="choices">
@@ -204,6 +240,7 @@
 <dialog id="incoming-dialog" aria-labelledby="incoming-title">
   <h2 id="incoming-title"></h2>
   <p id="incoming-text"></p>
+  <p id="incoming-galactic" class="galactic-text"></p>
   <div class="dialog-actions" id="incoming-actions">
     <button type="button" class="btn quiet" id="incoming-decline">Decline</button>
     <button type="button" class="btn" id="incoming-accept">Accept</button>
