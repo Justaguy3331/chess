@@ -1,6 +1,6 @@
 # Chess
 
-Chess in the browser, for two players on one screen or against the computer. Plain HTML, CSS and JavaScript, with nothing to install or build.
+Chess in the browser: online against friends, for two players on one screen, or against the computer. Plain HTML, CSS and JavaScript, with nothing to install or build.
 
 ## Rules covered
 
@@ -26,8 +26,22 @@ One gap: dead positions that still contain other pieces, such as a locked wall w
 
 The **Rules** button explains each rule and sets up a position to try it.
 
+## Playing online
+
+Enter a name, and everyone who has the page open shows up under **Players online**. **Challenge** asks somebody to a game, with or without a clock. Draw offers, resigning, rematches and reloading the page in the middle of a game all work. If an opponent disappears, the win can be claimed after 45 seconds.
+
+GitHub Pages only serves files, so names, challenges and moves travel through two free public MQTT servers, `broker.emqx.io` and `broker.hivemq.com`. What that means:
+
+- Anyone can read what passes through them, so a name should not be anything private.
+- They come without any guarantee. The page uses both at once and carries on if one fails; if both are down, only online play stops.
+- Every message is signed with a key made in the player's browser, so others cannot move for a player. Both browsers check every move against the rules.
+- There are no accounts: names are not reserved, and two players can use the same one.
+- Each player's own browser keeps that player's clock. That is fine among friends, but it is no protection against a modified page.
+
 ## Also included
 
+- Premoves against the computer and online: make your next move while the other side is thinking
+- Sounds for moves, captures, challenges and the end of a game, made in the browser and easy to turn off
 - Computer opponent with three strengths
 - Clocks with or without added time per move
 - Move list, looking back through the game, take-back
@@ -51,11 +65,14 @@ Then open http://localhost:8123.
 npm test
 ```
 
-The move generator is checked against published move counts for six standard positions, and each rule has its own tests.
+The move generator is checked against published move counts for six standard positions, and each rule has its own tests. Online games are tested over a simulated connection that loses half of the messages.
 
 ## Files
 
 - `js/chess.js` - the rules
 - `js/ai.js`, `js/ai-worker.js` - the computer opponent
+- `js/online.js` - challenges, and keeping both boards of an online game equal
+- `js/net.js`, `js/mqtt.js` - players online, signed messages, and the connection
+- `js/sound.js` - the sounds
 - `js/app.js`, `js/pieces.js`, `js/rules.js` - the page
 - `tests/` - the tests

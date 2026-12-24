@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chess</title>
-<meta name="description" content="Play chess against a friend or the computer, with the complete rules.">
+<meta name="description" content="Play chess online against friends, on one screen, or against the computer.">
 <meta name="theme-color" content="#1f3635">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/style.css">
@@ -25,6 +25,9 @@
     <header class="sheet-head">
       <h1>Chess</h1>
       <div class="head-actions">
+        <button type="button" class="btn quiet icon" id="sound" aria-label="Sound" aria-pressed="true">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path class="body" d="M3 7.500h3L10.500 4v12L6 12.500H3z"/><path class="waves" d="M13 7.300a4 4 0 0 1 0 5.400M15.300 5a7.200 7.200 0 0 1 0 10"/><path class="cross" d="m13.500 7.800 4.400 4.400m0-4.400-4.400 4.400"/></svg>
+        </button>
         <button type="button" class="btn quiet" id="open-rules">Rules</button>
         <button type="button" class="btn" id="open-new">New game</button>
       </div>
@@ -41,16 +44,13 @@
     </section>
     <div class="prompts" id="prompts"></div>
 
-    <section class="watch" aria-label="Rule counters">
-      <dl>
-        <div>
-          <dt>50-move rule</dt>
-          <dd><span id="fifty-text"></span><span class="meter" aria-hidden="true"><i id="fifty-bar"></i></span></dd>
-        </div>
-        <div><dt>Repetition</dt><dd id="repetition"></dd></div>
-        <div><dt>Castling</dt><dd id="castling"></dd></div>
-        <div><dt>En passant</dt><dd id="en-passant"></dd></div>
-      </dl>
+    <section class="lobby" id="lobby" aria-labelledby="lobby-title">
+      <div class="lobby-head">
+        <h2 id="lobby-title">Players online <span id="player-count"></span></h2>
+        <button type="button" class="btn quiet" id="invite">Copy invite link</button>
+      </div>
+      <ul id="players"></ul>
+      <p id="lobby-note" role="status"></p>
     </section>
 
     <section class="moves" aria-label="Moves">
@@ -138,7 +138,7 @@
     <h2 id="rules-title">Rules</h2>
     <button type="button" class="btn quiet" data-close>Close</button>
   </div>
-  <p class="lead">Try a rule on the board. Your current game is kept, and you can go back to it.</p>
+  <p class="lead" id="rules-lead"></p>
   <div id="rules-list"></div>
 </dialog>
 
@@ -151,6 +151,63 @@
       <button type="submit" class="btn danger" value="yes" id="confirm-yes"></button>
     </div>
   </form>
+</dialog>
+
+<dialog id="name-dialog" aria-labelledby="name-title">
+  <form method="dialog" id="name-form" novalidate>
+    <h2 id="name-title">What's your name?</h2>
+    <p>Everyone on this site can see it, and challenge you to a game.</p>
+    <label class="field">Name
+      <input type="text" name="player" maxlength="20" autocomplete="nickname" spellcheck="false" aria-describedby="name-error" autofocus>
+    </label>
+    <p class="error" id="name-error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn quiet" id="name-cancel" data-close>Cancel</button>
+      <button type="submit" class="btn">Continue</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="challenge-dialog" aria-labelledby="challenge-title">
+  <form method="dialog" id="challenge-form">
+    <h2 id="challenge-title"></h2>
+    <label class="field">Clock
+      <select name="clock">
+        <option value="">No clock</option>
+        <option value="1+0">1 minute</option>
+        <option value="3+2">3 minutes + 2 seconds a move</option>
+        <option value="5+0">5 minutes</option>
+        <option value="10+0" selected>10 minutes</option>
+        <option value="15+10">15 minutes + 10 seconds a move</option>
+      </select>
+    </label>
+    <fieldset>
+      <legend>You play</legend>
+      <div class="choices">
+        <label><input type="radio" name="side" value="white"><span>White</span></label>
+        <label><input type="radio" name="side" value="random" checked><span>Random</span></label>
+        <label><input type="radio" name="side" value="black"><span>Black</span></label>
+      </div>
+    </fieldset>
+    <div class="dialog-actions">
+      <button type="button" class="btn quiet" data-close>Cancel</button>
+      <button type="submit" class="btn">Send challenge</button>
+    </div>
+  </form>
+  <div id="challenge-wait" role="status" hidden>
+    <h2 id="wait-title"></h2>
+    <p id="wait-text"></p>
+    <div class="dialog-actions"><button type="button" class="btn quiet" id="wait-close"></button></div>
+  </div>
+</dialog>
+
+<dialog id="incoming-dialog" aria-labelledby="incoming-title">
+  <h2 id="incoming-title"></h2>
+  <p id="incoming-text"></p>
+  <div class="dialog-actions" id="incoming-actions">
+    <button type="button" class="btn quiet" id="incoming-decline">Decline</button>
+    <button type="button" class="btn" id="incoming-accept">Accept</button>
+  </div>
 </dialog>
 
 <noscript>This chess board needs JavaScript.</noscript>

@@ -2,7 +2,7 @@
   "name": "chess",
   "version": "1.0.0",
   "private": true,
-  "description": "Chess in the browser, with the complete rules",
+  "description": "Chess in the browser, online or on one screen, with the complete rules",
   "type": "module",
   "scripts": {
     "start": "node serve.js",
