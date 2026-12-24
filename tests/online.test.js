@@ -227,6 +227,62 @@ test('a lost "start" is made up for by the first game message', () => {
   assert.equal(r.started.b.gid, r.started.a.gid);
 });
 
+test('challenges get through although many messages are lost', (t) => {
+  let seed = 3;
+  const lost = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff < 0.4;
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const until = (r, done, what) => {
+    for (let i = 0; i < 18 && !done(); i += 1) {
+      t.mock.timers.tick(3000);
+      r.deliver(lost);
+    }
+    assert.ok(done(), what);
+  };
+  for (let n = 0; n < 60; n += 1) {
+    const r = room();
+    r.a.challenge({ id: 'b', name: 'B' }, terms);
+    until(r, () => r.b.incoming, 'the challenge arrives');
+    const shown = r.b.incoming;
+    r.deliver();
+    t.mock.timers.tick(3000);
+    r.deliver();
+    assert.equal(r.b.incoming, shown, 'a repeat changes nothing');
+    if (n % 2) {
+      r.b.decline();
+      until(r, () => r.a.outgoing.state === 'declined', 'the refusal arrives');
+      assert.equal(r.b.incoming, null, 'and the challenge is not shown again');
+      assert.deepEqual(r.started, {});
+    } else {
+      // If every repeat of the answer is lost, the challenge comes back and is accepted again.
+      until(r, () => {
+        if (!r.started.a) r.b.accept();
+        return r.started.a;
+      }, 'the answer arrives');
+      const { gid } = r.started.a;
+      // Either "start" is repeated on asking, or the first game message does the same.
+      if (!r.started.b) r.b.receive({ id: 'a', name: 'A' }, { t: 'game', gid, moves: '' });
+      assert.equal(r.started.b.gid, gid);
+      t.mock.timers.tick(9000);
+      r.deliver();
+      assert.equal(r.started.a.gid, gid);
+      assert.deepEqual([r.a.incoming, r.b.incoming, r.a.outgoing], [null, null, null]);
+    }
+  }
+});
+
+test('a lost "start" is repeated when the other side accepts again', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const r = room();
+  r.a.challenge({ id: 'b', name: 'B' }, terms);
+  r.deliver();
+  r.b.accept();
+  r.deliver((body) => body.t === 'start');
+  assert.equal(r.started.b, undefined);
+  t.mock.timers.tick(3000);
+  r.deliver();
+  assert.equal(r.started.b.gid, r.started.a.gid);
+});
+
 test('nonsense challenges are ignored', () => {
   const r = room();
   const from = { id: 'b', name: 'B' };
