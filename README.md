@@ -28,14 +28,26 @@ The **Rules** button explains each rule and sets up a position to try it.
 
 ## Galactic mode
 
-Pick **Galactic** under New game or when challenging somebody. The board gets two more files, one on each side of the usual line-up, and each of them holds a pawn and a new piece, the **Supernova** (letter S).
+Pick **Galactic** under New game or when challenging somebody. The board has ten files, and only the king is left of the usual pieces. Clicking a piece during a game shows what it does.
 
-- It moves like a queen or a knight.
-- When it captures, every enemy piece next to that square is destroyed as well, other Supernovas included. Kings survive, and its own side is safe.
-- A pawn that reaches the last row can become a Supernova too.
-- Everything else is normal chess. In castling the king moves two squares as always, starting from the f-file.
+| Piece | Letter | What it does |
+| --- | --- | --- |
+| Drone | D | One step forward, straight or diagonally, and takes the same way. Two straight ahead from its first row. Promoted on the last row |
+| Supernova | S | Moves like a queen or a knight. When it takes, every enemy next to that square is destroyed as well, except the king |
+| Mothership | M | Any distance in a straight line. When it takes, it leaves a new Drone on the square it came from |
+| Orbiter | O | Jumps to any square exactly two away |
+| Laser | L | Moves one step without taking. Shoots up to three squares in a straight line and stays where it is |
+| UFO | U | Jumps three squares straight and one to the side. What it takes changes sides and appears where the UFO came from |
+| Black hole | H | Up to two squares in any direction. Whatever lands on it vanishes with it, so a king cannot take it. A Laser can shoot it safely |
+| Comet | C | Any distance diagonally, out over the left or right edge and back in on the other side |
+| Frost moon | F | Up to two squares, cannot take. Enemies next to it are frozen: they cannot move or give check. Kings are not affected |
+| Wormhole | W | Any distance in any direction, cannot take. Swaps places with a piece of its own side that it meets, also with the king |
 
-The starting position as FEN: `srnbqkbnrs/pppppppppp/10/10/10/10/PPPPPPPPPP/SRNBQKBNRS w KQkq - 0 1`
+- A Drone is promoted to a Supernova, Mothership, Orbiter or UFO.
+- There is no castling and no en passant. Check, checkmate and all kinds of draws work as in normal chess.
+- The line-up was chosen by letting the computer play itself from many different ones and keeping one that is close to even.
+
+The starting position as FEN: `csoulkhfwm/dddddddddd/10/10/10/10/DDDDDDDDDD/CSOULKHFWM w - - 0 1`
 
 ## Playing online
 
@@ -51,8 +63,9 @@ GitHub Pages only serves files, so names, challenges and moves travel through tw
 
 ## Also included
 
-- Premoves against the computer and online: make your next move while the other side is thinking
-- Sounds for moves, captures, challenges and the end of a game, made in the browser and easy to turn off
+- Premoves against the computer and online: plan as many moves ahead as you like while the other side is thinking. If one of them turns out to be impossible, it is not played and the rest are cancelled
+- A result screen when a game ends: won, lost or drawn, and why
+- Sounds for moves, captures, every special Galactic move and the end of a game, computed in the browser and easy to turn off
 - Computer opponent with three strengths
 - Clocks with or without added time per move
 - Move list, looking back through the game, take-back
@@ -76,7 +89,7 @@ Then open http://localhost:8123.
 npm test
 ```
 
-The move generator is checked against published move counts for six standard positions, and each rule has its own tests. For Galactic mode, a second and much simpler set of rules plays along through random games, and both have to agree on every move. Online games are tested over a simulated connection that loses half of the messages.
+The move generator is checked against published move counts for six standard positions, and each rule has its own tests. For Galactic mode, a second and much simpler set of rules plays along through random games, and both have to agree on every move. Premoves are checked to cover every legal move. Online games are tested over a simulated connection that loses half of the messages.
 
 ## Files
 
